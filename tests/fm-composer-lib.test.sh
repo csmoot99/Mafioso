@@ -791,7 +791,7 @@ test_matrix_claude_titled_top_rule() {
   # read as a lower unmatched separator, and a visibly empty composer read
   # `unknown` on every cursorless backend, refusing steers, exit, and relaunch.
   local rule title top bottom footer screen ansi typed claude_idle
-  local scrollback short nonascii flush blank
+  local scrollback short nonascii flush blank wrapped out
   claude_idle=$(printf 'claude\tidle')
   rule='────────────────────────────────────────────────────────────'
   title=' Firstmate operational input 1790546042 '
@@ -813,6 +813,29 @@ test_matrix_claude_titled_top_rule() {
   assert_screen "titled claude typed on zellij" pending "$CAPS_STYLED_NOID" "$typed"
   assert_screen "titled claude typed on tmux" pending "$CAPS_TMUX" "$typed" 1 probe-absent
   assert_screen "titled claude typed on plain backends" unknown "$CAPS_PLAIN" "$typed"
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$typed")
+  [ "$out" = 'fix the login bug' ] \
+    || fail "titled claude composer content should extract the typed text, got '$out'"
+  # Typed text longer than the pane wraps onto rows below the glyph row, so the
+  # glyph no longer sits directly on the closing rule. The composer still
+  # reads pending and its whole text reads back, or a backend that proves its
+  # own typed payload before Enter withholds Enter on every narrow named pane.
+  wrapped="recap: earlier work"$'\n'"$top"$'\n❯ list the inbox, read each msg\nin numeric order, then mv it\ninto handled/\n'"$bottom"$'\n'"$footer"
+  assert_screen "titled claude wrapped typed on herdr" pending "$CAPS_STYLED" "$wrapped" '' "$claude_idle"
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "$wrapped")
+  [ "$out" = 'list the inbox, read each msg in numeric order, then mv it into handled/' ] \
+    || fail "titled claude wrapped composer should extract the whole typed text, got '$out'"
+  # Different pending text in the same composer reads back as itself, so a
+  # payload comparison still refuses Enter on it.
+  out=$(fm_composer_extract_selected_content "$CAPS_STYLED" "${wrapped/in numeric order/captain draft}")
+  [ "$out" = 'list the inbox, read each msg captain draft, then mv it into handled/' ] \
+    || fail "titled claude wrapped composer should extract other pending text as-is, got '$out'"
+  # A glyph under a titled rule with a blank row, or more rows than a composer
+  # holds, before the next rule is not proven to be that rule's composer.
+  assert_screen "titled claude glyph over a blank row stays unknown" unknown "$CAPS_STYLED" \
+    "recap: earlier work"$'\n'"$top"$'\n❯ old prompt\n\nreply\n'"$bottom" '' "$claude_idle"
+  assert_screen "titled claude glyph over a long region stays unknown" unknown "$CAPS_STYLED" \
+    "recap: earlier work"$'\n'"$top"$'\n❯ old prompt\nr1\nr2\nr3\nr4\nr5\nr6\nr7\nr8\n'"$bottom" '' "$claude_idle"
   # The staleness rule still holds: a titled sandwich stranded in scrollback,
   # with transcript rows between it and a lower unmatched rule, stays unknown.
   scrollback="$top"$'\n❯'"$NBSP"$'\n'"$bottom"$'\nlater transcript output\n'"$bottom"$'\nmore output'
