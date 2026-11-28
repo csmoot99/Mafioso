@@ -100,12 +100,12 @@
 # waiting for a local slot leaves a <lock>.waiting/<pid> marker for that check,
 # holding the job's --task (an empty line without one). Markers do not guarantee
 # admission order; bin/fm-bearings-snapshot.sh owns their checks projection.
-# An approved job the host cannot take yet because it is busy,
+# An approved container job the host cannot take yet because it is busy,
 # unreachable or still running an unknown job waits for a local slot while it
 # keeps checking: the remote slot every two seconds, the host itself every
 # FM_HEAVY_REMOTE_RECHECK seconds, and it moves to whichever frees first. Any other
 # reason, such as running outside the repository root or a failed snapshot, joins
-# the normal local queue. The last reason is recorded in fallback when the job runs locally. Missing runtimes,
+# the normal local queue. The last reason is recorded in fallback when the job runs locally. For container jobs, missing runtimes,
 # incompatible versions and dependency-install errors before the project command
 # starts return to the local queue with fallback=prepare-failed, preparation_step
 # and preparation_log (the retained host log). Project command failures stay failed.

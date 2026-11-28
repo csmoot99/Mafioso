@@ -45,20 +45,20 @@ timed-out commands produce no output archive; collection errors reject a passing
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional
-slots use <lock>.remote.<number>, preferred over the original lock so native
-jobs can still start unchanged. A detached guard retains the kernel lock until
+slots use <lock>.remote.<number>, preferred over the original lock so the host's
+own jobs can still start unchanged. A detached guard retains the kernel lock until
 both the supervisor exits and the reported command group stops, including any
 surviving descendants. Supervisor loss therefore cannot free capacity for either
-native or remote admission. The command closes its inherited slot descriptor
+host or remote admission. The command closes its inherited slot descriptor
 before preparing dependencies or launching the approved command.
 Live <lock>.waiting pid markers and childless `flock <lock> <command>` processes
-prevent admission, preserving priority for native jobs already waiting. Descriptor
+prevent admission, preserving priority for host jobs already waiting. Descriptor
 forms of flock are matched through /proc on Linux or the system lsof on macOS.
 No running job is stopped for another.
 
-busy      Prints busy and exits 12 when capacity is full or native work awaits, else
+busy      Prints busy and exits 12 when capacity is full or host work awaits, else
           prints free. It needs no job directory.
-start     Exits 12, having created nothing, when capacity is full or native work
+start     Exits 12, having created nothing, when capacity is full or host work
           awaits. Otherwise it refuses a second start of the same job, verifies the bundle and command
           digests, clones the bundle, checks out and verifies the exact sha, then
           launches a detached guard and supervisor and prints "started". It exits
@@ -416,7 +416,7 @@ def host_waiting():
         return True
     processes = subprocess.run(["ps", "-axo", "pid=,ppid=,comm=,args="], capture_output=True, text=True)
     if processes.returncode:
-        return True  # Cannot prove native priority, so do not admit a job.
+        return True  # Cannot prove host-job priority, so do not admit a job.
     rows = [line.split(None, 3) for line in processes.stdout.splitlines()]
     children = {row[1] for row in rows if len(row) == 4}
     for row in rows:
@@ -445,9 +445,9 @@ def host_waiting():
 
 
 def take_host_slot(slots=1):
-    """Take one kernel-owned slot without waiting; native jobs keep slot one.
+    """Take one kernel-owned slot without waiting; host jobs keep slot one.
 
-    The module header owns slot ordering, native priority and lock lifetime.
+    The module header owns slot ordering, host-job priority and lock lifetime.
     """
     if host_waiting():
         return None

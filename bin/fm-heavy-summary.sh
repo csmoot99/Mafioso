@@ -26,7 +26,8 @@
 # without changing the ledger. Reconciliation excludes jobs confirmed absent,
 # preparation failures before command start, and verified cancellations with a
 # null command_started_at at a pre-command preparation step; these never count
-# as executions or unknown jobs. Rejected or otherwise unresolved results remain
+# as executions or unknown jobs. A rejected receipt with command_verified true
+# resolves like other verified results; other rejected or unresolved results remain
 # unknown. The unknown column counts unresolved jobs, using requested_at for the
 # period when command start is unknown. It counts invocations, not test cases or
 # equivalent environments; the wrapper header owns identity coverage limitations.

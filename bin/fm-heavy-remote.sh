@@ -399,7 +399,7 @@ if [ -n "$output_dir" ] && ! python3 "$SELF_DIR/fm-heavy-remote-runner.py" valid
   emit command_not_started true
   finish rejected 65
 fi
-# The host's own heavy jobs come first; the runner checks capacity and native waiters.
+# The host's own heavy jobs come first; the runner checks capacity and host waiters.
 "${SSH[@]}" "$host" "python3 - busy $host_slots" < "$SELF_DIR/fm-heavy-remote-runner.py" >/dev/null 2>>"$stage/ssh.err"
 case $? in 0) ;; 12) fallback destination-busy ;; *) fallback unreachable ;; esac
 

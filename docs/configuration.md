@@ -1273,7 +1273,7 @@ No running job is stopped for another.
 Set the count only after checking that concurrent job memory caps, including each job's services, fit the destination's existing memory and container VM allocation.
 An approved container job that it cannot take yet, because it is busy, unreachable or still running an unknown job, waits for a local slot while it keeps checking, and moves to whichever frees first, so queued work drains to the destination.
 A busy destination is checked every two seconds and the host itself every 30 seconds.
-When snapshot creation fails, preparation cannot transfer or check out the candidate, or the command is not run from a repository root, the command joins the normal local queue instead.
+For a container job, when snapshot creation fails, preparation cannot transfer or check out the candidate, or the command is not run from a repository root, the command joins the normal local queue instead.
 A job that ends up running locally records its last reason in `fallback`.
 A lost connection never leads to a second run of a job that may still be running: the job is reconciled against its record on the destination first, and a job that cannot be reached is recorded as unknown with its scratch kept.
 A finished job whose result cannot be fetched after the same reconnect attempts is recorded the same way, with the result left on the destination for the next request to collect.
@@ -1305,15 +1305,13 @@ Missing or invalid output rejects a command that passed.
 Failed or timed-out commands retain their own outcome and exit code and return no output.
 Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
 The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
-Picture return uses the same approved `fm-heavy.sh --remote` route.
-The Codex launch consent additionally names native builds and picture return, limited to matching native command approvals through that entry point.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.
 Inside the image, Node runtimes come from `~/.fm-heavy-remote/linux/runtimes` on the destination instead of its own runtimes, and dependency caches, Playwright browsers, the pnpm store and the npm cache from `~/.fm-heavy-remote/linux/cache`.
-For Node projects, each job runs on the versions of node and the lockfile's pnpm/npm that its own project pins in `package.json` engines, `packageManager` and `.nvmrc`, chosen from those installed on the destination, except that a reachable pnpm may fetch its own pinned version; the runner then installs locked dependencies from the transferred candidate.
+For Node projects, each job without a `native` approval runs on the versions of node and the lockfile's pnpm/npm that its own project pins in `package.json` engines, `packageManager` and `.nvmrc`, chosen from those installed on the destination, except that a reachable pnpm may fetch its own pinned version; the runner then installs locked dependencies from the transferred candidate.
 Stable numeric versions, comparison ranges, wildcards, caret, tilde, hyphen ranges and `||` alternatives are supported; unsupported requirements such as `.nvmrc` aliases refuse the job with a clear reason rather than guessing.
 A root `package.json` that declares no dependencies of any kind needs no lockfile: the job still runs on its pinned Node and skips installation.
-A verified preparation failure, including container startup, service readiness, runtime, dependency or browser preparation and a timeout before the project command starts, returns the job to the local queue once remote cleanup succeeds, with the failing preparation step and retained host log in its record.
+A verified preparation failure, including container startup, service readiness, runtime, dependency or browser preparation and a timeout before the project command starts, returns a container job to the local queue once remote cleanup succeeds, with the failing preparation step and retained host log in its record.
 Failures of the project command remain remote job failures, including exit 78; cancellation never retries locally.
 Dependency copies are cached per project under `~/.fm-heavy-remote/cache/`, refreshed when lockfiles, package settings or runtime versions change, and copied into each isolated candidate before execution.
 An e2e command that invokes Playwright directly or through a package script also installs its required browser revisions, using Playwright's account cache; test jobs never install browsers.
