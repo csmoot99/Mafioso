@@ -13,8 +13,8 @@
 # commit with HEAD as parent, including tracked changes and non-ignored untracked
 # files as git add -A would, without changing the real index or working tree.
 # snapshot=true in the sample identifies that candidate. The job:
-#   1. exports the candidate as a git bundle (history included, because the suites clone
-#      the repository) and ships it, a manifest and bin/fm-heavy-remote-runner.py
+#   1. exports the candidate and remote-tracking refs as a git bundle (history
+#      included for suites that clone or compare against origin/main) and ships it, a manifest and bin/fm-heavy-remote-runner.py
 #      in one ssh stream; the runner verifies both digests, checks out and
 #      verifies the exact sha, and launches the command detached in its own
 #      process group under ~/.fm-heavy-remote/<job> on the host;
@@ -293,7 +293,7 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || fallback not-a-git-repositor
 [ "$(pwd -P)" = "$(cd "$top" && pwd -P)" ] || fallback not-repository-root
 sha=$(git rev-parse HEAD) || fallback not-a-git-repository
 emit source_head "$sha"
-bundle_revs=(HEAD)
+bundle_revs=(HEAD --remotes)
 status=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all 2>/dev/null) || fallback snapshot-failed
 emit source_dirty false
 if [ -n "$status" ]; then

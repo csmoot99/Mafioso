@@ -168,6 +168,37 @@ for label, base in [("work", root), ("git", gitdir)]:
 PYCODE
 }
 
+test_remote_comparison_refs() {
+  local mode base candidate out
+  for mode in clean dirty; do
+    setup "comparison-$mode" 'git rev-parse origin/main && git diff --exit-code origin/main -- comparison && git rev-parse HEAD'
+    # The comparison commit is outside the candidate's ancestry, so exporting
+    # HEAD's history alone cannot supply either this ref or its objects.
+    git -C "$REPO" checkout -qb comparison
+    echo baseline > "$REPO/comparison"
+    git -C "$REPO" add comparison
+    git -C "$REPO" commit -qm baseline
+    base=$(git -C "$REPO" rev-parse HEAD)
+    git -C "$REPO" update-ref refs/remotes/origin/main "$base"
+    git -C "$REPO" checkout -q --detach "$SHA"
+    echo baseline > "$REPO/comparison"
+    git -C "$REPO" add comparison
+    git -C "$REPO" commit -qm candidate
+    SHA=$(git -C "$REPO" rev-parse HEAD)
+    [ "$mode" = clean ] || echo snapshot > "$REPO/untracked"
+    source_fingerprint > "$CASE/before"
+    out=$(heavy --remote 2>&1) || fail "comparison refs ($mode): $out"
+    expect_record '.host == "fake-mac" and .outcome == "pass"' "comparison job ran remotely"
+    assert_contains "$out" "$base" "the actual remote comparison commit is preserved"
+    candidate=$(last_record | jq -r .candidate)
+    assert_contains "$out" "$candidate" "the exact candidate still runs"
+    source_fingerprint > "$CASE/after"
+    cmp "$CASE/before" "$CASE/after" || fail "comparison export changed source state"
+    expect_host_clean "comparison scratch removed"
+  done
+  pass "fm-heavy --remote: real comparison refs and divergent history survive clean and dirty exports"
+}
+
 test_dirty_snapshot() {
   setup snapshot 'test "$(cat tracked)" = modified && test ! -e deleted && test "$(cat new)" = untracked && test ! -e .env && git rev-parse HEAD && git rev-parse HEAD^'
   printf 'original\n' > "$REPO/tracked"
@@ -1904,6 +1935,7 @@ test_project_paths() {
 
 test_project_paths
 test_pass_and_record
+test_remote_comparison_refs
 test_dirty_snapshot
 test_hidden_untracked_snapshot
 test_snapshot_failure
