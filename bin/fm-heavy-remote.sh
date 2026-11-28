@@ -14,12 +14,13 @@
 # files as git add -A would, without changing the real index or working tree.
 # snapshot=true in the sample identifies that candidate. The job:
 #   1. exports the candidate and origin's default-branch comparison ref as a git
-#      bundle with their history. Resolve origin/HEAD, falling back to origin/main
-#      when absent; omit the comparison ref if it does not exist locally.
-#      Ships the bundle, a manifest and bin/fm-heavy-remote-runner.py
-#      in one ssh stream; the runner verifies both digests, checks out and
-#      verifies the exact sha, and launches the command detached in its own
-#      process group under ~/.fm-heavy-remote/<job> on the host;
+#      bundle with their history. It resolves origin/HEAD, falling back to
+#      origin/main when absent, and omits the comparison ref if the target is
+#      outside origin/ or does not exist locally. It ships the bundle, a
+#      manifest and bin/fm-heavy-remote-runner.py in one ssh stream; the
+#      runner verifies both digests, checks out and verifies the exact sha,
+#      and launches the command detached in its own process group under
+#      ~/.fm-heavy-remote/<job> on the host;
 #      Dependency preparation runs inside the supervised group, using a
 #      per-project cache; runtime/install failures are collected for local fallback.
 #   2. waits for the runner's durable result.json (the completion record);
