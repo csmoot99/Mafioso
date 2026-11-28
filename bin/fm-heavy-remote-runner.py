@@ -38,7 +38,9 @@ archive and file contents are capped at 64 MiB, with at most 4096 files. Result
 output records directory, files, bytes and error; artifacts records archive size
 and SHA-256. Client receive-output checks those before extracting, rejects links,
 duplicate paths and traversal, and creates a new directory inside the task data
-root without following symlinks or overwriting existing files.
+root without following symlinks or overwriting existing files. The client records
+collection failures as output.return_error; those reject a passing command but
+preserve a command's own failure or timeout.
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional

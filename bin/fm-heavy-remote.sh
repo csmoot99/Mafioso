@@ -240,6 +240,17 @@ result_outcome() {
   jq -r 'if .outcome == "exited" then (if .exit_code == 0 then "pass" else "failed" end) else .outcome end' "$jdir/result.json"
 }
 return_output() {
+  local rc
+  collect_output
+  rc=$?
+  [ "$rc" -ne 0 ] && [ "$rc" -ne 255 ] || return "$rc"
+  # Preserve the command's failure independently of an output collection error.
+  jq '.output.return_error = "output return failed"' "$jdir/result.json" > "$jdir/result.json.tmp" \
+    && mv "$jdir/result.json.tmp" "$jdir/result.json" || return 1
+  [ "$(result_outcome)" = pass ] || return 0
+  return 1
+}
+collect_output() {
   local n=0 rc
   [ -n "$output_dir" ] || return 0
   jq -e --arg dir "$output_dir" '.output.directory == $dir and .output.error == null

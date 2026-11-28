@@ -2049,6 +2049,61 @@ test_native_jobs() {
   pass "fm-heavy: native bypasses global image and Node preparation, shares slots, and refuses incompatible options and Linux"
 }
 
+test_native_approval_always_uses_host() {
+  local offload
+  for offload in '' offload; do
+    setup "native-auto-$offload" 'test "${NATIVE_ENV:-}" = host || exit 99; echo native >> "$HOME/runs"'
+    mock_host_platform darwin
+    printf '%s\n' 'host fake-mac' 'command p native env=NATIVE_ENV=host -- bash t/job.sh' "$offload" > "$HOME_FM/config/heavy-remote"
+    heavy > "$CASE/out" 2>&1 || fail "native approval with a free local slot: $(cat "$CASE/out")"
+    expect_record '.host == "fake-mac" and .outcome == "pass"' "native never chooses a free local slot"
+    hold_local
+    heavy > "$CASE/out" 2>&1 || fail "native approval with a busy local slot: $(cat "$CASE/out")"
+    release_local
+    expect_record '.host == "fake-mac" and .outcome == "pass"' "native routing does not depend on local occupancy"
+    [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 2 ] || fail "both native commands execute on host"
+    printf '%s\n' 'invalid setting' >> "$HOME_FM/config/heavy-remote"
+    heavy >/dev/null 2>&1; expect_code 2 "$?" "malformed native config never silently runs locally"
+  done
+  pass "fm-heavy: native approvals always select the host, with or without offload and independent of local occupancy"
+}
+
+test_output_error_preserves_command_failure() {
+  local scenario body code outcome result job
+  for scenario in failed timeout invalid; do
+    case "$scenario" in
+      failed) body='exit 9'; code=9; outcome=failed ;;
+      timeout) body='sleep 30'; code=124; outcome=timeout ;;
+      invalid) body='mkdir pictures; ln -s /etc/passwd pictures/link; exit 9'; code=9; outcome=failed ;;
+    esac
+    setup "output-error-$scenario" "$body" 1
+    heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+    expect_code "$code" "$?" "output error preserves the command's $scenario result"
+    expect_record ".outcome == \"$outcome\" and .exit == $code and .entry_kind == \"execution\" and .command_exit != null" "output error never masks command evidence"
+    result=$HOME_FM/state/heavy-remote/$(last_record | jq -r .job)/result.json
+    jq -e '.exit_code != 0 and (.output.error | type) == "string" and (.output.return_error | type) == "string"' "$result" >/dev/null \
+      || fail "command result records output error beside failure"
+    assert_absent "$HOME_FM/data/t/result" "unsafe or absent failed output is never extracted"
+
+    setup "output-reconcile-error-$scenario" "$body" 1
+    rule gone drop 'runner.py (wait|status)' -1
+    heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+    expect_code 75 "$?" "lost failed-output job remains unknown until collection"
+    job=$(last_record | jq -r .job)
+    HOME="$REMOTE_HOME" python3 "$RUNNER" wait "$REMOTE_HOME/.fm-heavy-remote/$job" 20 >/dev/null
+    rm "$CTL/rules/gone"
+    new_candidate 'echo next'
+    heavy --remote > "$CASE/out" 2>&1 || fail "new job after failed-output reconciliation: $(cat "$CASE/out")"
+    result=$HOME_FM/state/heavy-remote/$job
+    jq -e --arg outcome "$outcome" '.outcome == $outcome' "$result/reconciled.json" >/dev/null \
+      || fail "reconciliation preserves the command's $scenario outcome"
+    jq -e '.exit_code != 0 and (.output.error | type) == "string" and (.output.return_error | type) == "string"' "$result/result.json" >/dev/null \
+      || fail "reconciliation preserves command and output error"
+    assert_absent "$HOME_FM/data/t/result" "reconciliation never extracts unsafe or absent failed output"
+  done
+  pass "fm-heavy: missing or invalid output preserves failure/timeout and command evidence, directly and after reconciliation"
+}
+
 test_output_return() {
   local destination result
   setup output 'mkdir -p pictures/nested; printf picture > "pictures/nested/receipt one.png"; printf proof > pictures/build.txt'
@@ -2187,6 +2242,8 @@ test_output_recovery() {
 
 test_prefix_approvals
 test_native_jobs
+test_native_approval_always_uses_host
+test_output_error_preserves_command_failure
 test_output_return
 test_output_refusals
 test_output_archive_tampering

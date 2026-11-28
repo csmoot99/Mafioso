@@ -72,7 +72,9 @@
 # Command-only options: native runs on the macOS host through the supervised
 # execute step, skips Node dependency preparation and ignores the global image.
 # It cannot be combined with image= or service=; the command manages only its own
-# simulators. prefix matches the leading argv words (no shell interpretation).
+# simulators. A native approval always selects the remote host for test/e2e,
+# regardless of --remote, offload or local slot availability.
+# prefix matches the leading argv words (no shell interpretation).
 # Exact command approvals win over prefixes; otherwise the longest prefix wins.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
@@ -94,7 +96,7 @@
 # --remote requires an approval and requests remote first. With offload, an
 # approved command automatically tries the host when all local slots are busy;
 # otherwise it runs locally. Without offload or --remote the local behavior is
-# unchanged. The host's own heavy jobs count toward host-slots and
+# unchanged except for native approvals. The host's own heavy jobs count toward host-slots and
 # go first: a job is sent only while capacity is free and none of the host's jobs
 # waits for it, and no running job of either kind is stopped for another. Each job
 # waiting for a local slot leaves a <lock>.waiting/<pid> marker for that check,
@@ -119,7 +121,9 @@
 # Both flags require --remote and --task; symlinks, traversal, existing targets,
 # more than 4096 files or a tar archive over 64 MiB are refused. The verified
 # result records the directory, count, bytes and archive checksum. Output is
-# collected after command failure too. Native and output-return jobs never fall
+# collected after command failure too; an output error rejects a passing command
+# but preserves a command's failure or timeout with its output error recorded.
+# Native and output-return jobs never fall
 # back to local execution: unavailable capacity or preparation refuses that attempt.
 #
 # A remote job's record has the same fields plus: host (the alias, "local" for a
@@ -400,6 +404,7 @@ if [ -n "$output_requested" ]; then
   python3 "$(dirname "$SELF")/fm-heavy-remote-runner.py" validate-output "$output_dir" "$output_to" "$output_root" || exit 2
   remote_opts+=(--output-dir "$output_dir" --output-to "$output_to" --output-root "$output_root")
 fi
+[ -z "${sel_native:-}" ] || [ -z "$approved" ] || remote=1
 if [ -n "$rproblem" ]; then
   if [ -n "$remote" ] || { [ -n "$offload" ] && [ -n "$approved" ]; }; then
     echo "fm-heavy.sh: $rproblem" >&2; exit 2

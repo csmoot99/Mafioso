@@ -1266,7 +1266,7 @@ It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer 
 Approved classes are test and e2e; build and image stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
-Without `offload`, remote execution still requires `--remote`.
+Without `offload`, container execution on the destination still requires `--remote`; a native command approval always selects the destination.
 The destination's capacity is independent of local capacity; `host-slots 2` permits two concurrent jobs including its own heavy jobs, while omission retains one job at a time.
 The destination's own heavy commands keep using the original lock unchanged; the [runner's header](../bin/fm-heavy-remote-runner.py) owns additional slot admission and host-waiter priority.
 No running job is stopped for another.
@@ -1289,6 +1289,7 @@ An approval may carry `image=<ref>` for its own image, such as a browser image f
 A command approval may instead carry `native` to run directly on the macOS destination through the same supervised execute step, even when a global `image` line exists.
 Native approvals refuse `image=` and `service=` options and refuse a non-macOS destination; project-wide native approvals are not supported.
 Native commands skip automatic Node runtime and dependency preparation, share host slots and command timeouts with container jobs, and must manage only their own simulators.
+For test and e2e commands, a matching native approval selects the destination even without `--remote` or `offload`, independently of local slot availability.
 For example, these approvals permit only the named native command families:
 
 ```text
@@ -1299,7 +1300,9 @@ command truck-pos native prefix -- xcodebuild -sdk iphonesimulator
 
 Use `--output-dir <relative-job-directory> --output-to <absolute-local-directory>` with `--remote --task <id>` to bring pictures or other regular output files back into a new directory under the invoking home's `data/<id>/`.
 The [entry point's help](../bin/fm-heavy.sh) owns output path requirements and the fixed file and size caps; the [runner's header](../bin/fm-heavy-remote-runner.py) owns archive verification and extraction.
-The job result records output counts, bytes, archive checksum and any packaging error; invalid output rejects the job rather than reporting success, and output is returned after command failure too.
+The job result records output counts, bytes, archive checksum and any packaging or collection error.
+Missing or invalid output rejects a command that passed; a command that failed or timed out keeps its own outcome and exit code, with the output error recorded beside it, both during direct collection and reconciliation.
+Output is returned after command failure too when it is available and valid.
 Native and output-return jobs refuse an unavailable destination or preparation failure rather than running locally, because local execution cannot fulfill those remote requirements.
 This return uses the same approved `fm-heavy.sh --remote` route; it needs no additional source export or launch-consent change.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
