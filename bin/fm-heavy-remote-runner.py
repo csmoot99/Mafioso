@@ -34,7 +34,7 @@ with container jobs. Native commands must manage only their own simulators.
 An optional output_dir is relative to work, with no empty, dot or parent parts.
 After execution and group cleanup, regular files only are packed as output.tar;
 symlinks on any directory or file path and special files are refused. Both the
-archive and file contents are capped at 64 MiB, with at most 4096 files. Result
+archive and file contents are capped at 512 MiB, with at most 4096 files. Result
 output records directory, files, bytes and error; artifacts records archive size
 and SHA-256. Client receive-output checks those before extracting, rejects links,
 duplicate paths and traversal, and creates a new directory inside the task data
@@ -136,7 +136,7 @@ ROOT = os.path.join(os.path.expanduser("~"), ".fm-heavy-remote")
 SCHEMA = "fm-heavy-remote.v1"
 HOST_LOCK = os.environ.get("FM_HEAVY_HOST_LOCK", "/tmp/fm-heavy.lock")
 BUSY = 12
-OUTPUT_LIMIT = 64 << 20
+OUTPUT_LIMIT = 512 << 20
 OUTPUT_FILES = 4096
 
 
@@ -208,14 +208,14 @@ def pack_output(jdir, directory):
                         count += 1
                         total += info.st_size
                         if count > OUTPUT_FILES or total > OUTPUT_LIMIT:
-                            raise ValueError("output exceeds the 4096-file or 64 MiB cap")
+                            raise ValueError("output exceeds the 4096-file or 512 MiB cap")
                         member = tarfile.TarInfo(os.path.join(directory_path, name)[2:])
                         member.size, member.mode = info.st_size, 0o600
                         tar.addfile(member, handle)
                         if tar.fileobj.tell() > OUTPUT_LIMIT:
-                            raise ValueError("output archive exceeds 64 MiB")
+                            raise ValueError("output archive exceeds 512 MiB")
         if os.path.getsize(archive) > OUTPUT_LIMIT:
-            raise ValueError("output archive exceeds 64 MiB")
+            raise ValueError("output archive exceeds 512 MiB")
     finally:
         os.close(base)
     return {"directory": directory, "files": count, "bytes": total, "error": None}
@@ -225,7 +225,9 @@ def receive_output(archive, destination, root, result):
     parts = output_destination(destination, root)
     expected = read_json(result)["artifacts"]["output.tar"]
     size = os.path.getsize(archive)
-    if size > OUTPUT_LIMIT or size != expected["bytes"] or sha256_file(archive) != expected["sha256"]:
+    if size > OUTPUT_LIMIT:
+        raise ValueError("output archive exceeds 512 MiB")
+    if size != expected["bytes"] or sha256_file(archive) != expected["sha256"]:
         raise ValueError("output archive size or checksum mismatch")
     with tarfile.open(archive, "r:") as tar:
         members, names, total = [], set(), 0
@@ -237,7 +239,7 @@ def receive_output(archive, destination, root, result):
             members.append(member)
             total += member.size
             if len(members) > OUTPUT_FILES or total > OUTPUT_LIMIT:
-                raise ValueError("output archive exceeds the file or size cap")
+                raise ValueError("output archive exceeds the 4096-file or 512 MiB cap")
         for name in names:
             parts_of_name = relative_parts(name)
             if any("/".join(parts_of_name[:n]) in names for n in range(1, len(parts_of_name))):

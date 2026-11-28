@@ -74,8 +74,6 @@
 # It cannot be combined with image= or service=; the command manages only its own
 # simulators. Native-approved test/e2e/build commands need an explicit --remote;
 # without it the invocation is refused before execution, including with offload.
-# prefix requires native and matches the leading argv words (no shell interpretation).
-# Exact command approvals win over prefixes; otherwise the longest prefix wins.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
 # matching approval supplies them: a command line, then project <name>, then
@@ -84,7 +82,7 @@
 #   host-slots <n>                      optional host job count (1-64), default 1
 #   timeout <seconds>                   optional positive integer, default 900
 #   offload                             optional presence line
-# Without prefix, command words must match argv exactly (whitespace separates words; no shell
+# Command words must match argv exactly (whitespace separates words; no shell
 # quoting or expansion). A malformed or unreadable config, including duplicate
 # approvals, refuses a job that would offload (--remote, or an approved command
 # with offload); every other job warns once and runs locally.
@@ -118,12 +116,12 @@
 # in state/heavy-remote/unknown-<host>.
 # --output-dir returns regular files under that relative job work directory to
 # --output-to, a new absolute directory strictly inside $FM_HOME/data/<task>/.
-# Both flags require --remote and --task; symlinks, traversal, existing targets,
-# more than 4096 files or a tar archive over 64 MiB are refused. The verified
+# Both flags require a native command approval, --remote and --task; symlinks, traversal, existing targets,
+# more than 4096 files or a tar archive over 512 MiB are refused. The verified
 # result records the directory, count, bytes and archive checksum. Output is
 # collected after command failure too; an output error rejects a passing command
 # but preserves a command's failure or timeout with its output error recorded.
-# Native and output-return jobs never fall back to local execution. Busy client
+# Native jobs never fall back to local execution. Busy client
 # lanes, a busy host, earlier running jobs and temporary host unreachability retry
 # in the same queue loop, remotely only. Admission waits at most the configured
 # timeout (default 900 seconds), then returns queue-timeout (76) without execution;
@@ -273,10 +271,10 @@ fi
 
 rhost=; rslots=; rtimeout=; rimage=; offload=; approved=; rconf=$root/config/heavy-remote; rproblem=
 remote_opts=()
-# Exact command, longest prefix, named project, wildcard project, in that order.
+# Exact command, named project, wildcard project, in that order.
 select_approval() {
-  [ "$1" -gt "$level" ] || { [ "$1" -eq 3 ] && [ "$match_words" -gt "$prefix_words" ]; } || return 0
-  level=$1; prefix_words=${match_words:-0}; sel_native=$o_native
+  [ "$1" -gt "$level" ] || return 0
+  level=$1; sel_native=$o_native
   sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
 }
 # The declared service line's words after the name, or status 1 when undeclared.
@@ -289,21 +287,17 @@ service_spec() {
 }
 # Approval options into o_image, o_services and o_env; returns 1 on an invalid option.
 approval_opts() {
-  o_image=; o_services=(); o_env=(); o_native=; o_prefix=
+  o_image=; o_services=(); o_env=(); o_native=
   local o
   for o; do
     case $o in
       native) [ -z "$o_native" ] || return 1; o_native=1 ;;
-      prefix) [ -z "$o_prefix" ] || return 1; o_prefix=1 ;;
       image=*) [ -z "$o_image" ] && [[ ${o#image=} =~ ^[A-Za-z0-9._/:@-]+$ ]] && o_image=${o#image=} || return 1 ;;
       service=*) [[ ${o#service=} =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1; o_services+=("${o#service=}") ;;
       env=*) [[ ${o#env=} =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]] || return 1; o_env+=("${o#env=}") ;;
       *) return 1 ;;
     esac
   done
-  [ -z "$o_prefix" ] || [ -n "$o_native" ] || {
-    echo "fm-heavy.sh: prefix requires native" >&2; return 1
-  }
   [ -z "$o_native" ] || { [ -z "$o_image" ] && [ "${#o_services[@]}" -eq 0 ]; }
 }
 if [ -n "$remote" ] && [ ! -e "$rconf" ]; then
@@ -312,7 +306,7 @@ elif [ -e "$rconf" ] && [ ! -r "$rconf" ]; then
   rproblem="cannot read $rconf"
 elif [ -e "$rconf" ]; then
   bad=; approvals=(); request=("$@"); n=0
-  svc_names=(); svc_specs=(); checks=(); level=0; prefix_words=0; sel_native=; sel_image=; sel_services=; sel_env=
+  svc_names=(); svc_specs=(); checks=(); level=0; sel_native=; sel_image=; sel_services=; sel_env=
   while read -r key rest || [ -n "$key" ]; do
     n=$((n + 1))
     case "$key" in
@@ -325,15 +319,10 @@ elif [ -e "$rconf" ]; then
         approval_opts ${words[@]+"${words[@]:1:d-1}"} || bad=${bad:-$n}
         checks+=("$n|$o_image|${o_services[*]-}")
         [[ $scope =~ ^[A-Za-z0-9._-]+$ ]] && [ "${words[d]:-}" = -- ] && [ "${#words[@]}" -gt $((d + 1)) ] || bad=${bad:-$n}
-        signature="$scope:${o_prefix:+prefix}"
-        match_words=$((${#words[@]} - d - 1))
+        signature="$scope:"
         match=1
         [ "$scope" = "$project" ] || match=
-        if [ -n "$o_prefix" ]; then
-          [ "$((${#words[@]} - d - 1))" -le "${#request[@]}" ] || match=
-        else
-          [ "$((${#words[@]} - d - 1))" -eq "${#request[@]}" ] || match=
-        fi
+        [ "$((${#words[@]} - d - 1))" -eq "${#request[@]}" ] || match=
         for ((j=d+1; j<${#words[@]}; j++)); do
           signature+=" ${words[j]}"
           [ "${words[j]}" = "${request[j-d-1]:-}" ] || match=
@@ -341,15 +330,13 @@ elif [ -e "$rconf" ]; then
         for prior in ${approvals[@]+"${approvals[@]}"}; do [ "$prior" != "$signature" ] || bad=${bad:-$n}; done
         approvals+=("$signature")
         [ -z "$match" ] || approved=1
-        if [ -n "$match" ]; then
-          if [ -n "$o_prefix" ]; then select_approval 3; else select_approval 4; fi
-        fi
+        [ -z "$match" ] || select_approval 3
         ;;
       project)
         words=(); read -r -a words <<< "$rest"
         scope=${words[0]:-}
         approval_opts ${words[@]+"${words[@]:1}"} || bad=${bad:-$n}
-        [ -z "$o_native$o_prefix" ] || bad=${bad:-$n}
+        [ -z "$o_native" ] || bad=${bad:-$n}
         checks+=("$n|$o_image|${o_services[*]-}")
         [[ $scope =~ ^([A-Za-z0-9._-]+|\*)$ ]] || bad=${bad:-$n}
         signature=" project $scope"
@@ -407,6 +394,8 @@ elif [ -e "$rconf" ]; then
   esac
 fi
 if [ -n "$output_requested" ]; then
+  [ -n "${sel_native:-}" ] || {
+    echo "fm-heavy.sh: output return requires a native command approval" >&2; exit 2; }
   if [ -z "$output_dir" ] || [ -z "$output_to" ] || [ -z "$remote" ] || ! [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     echo "fm-heavy.sh: output return needs --remote, --task, --output-dir and --output-to" >&2; exit 2
   fi

@@ -1241,10 +1241,9 @@ An approval is `command <project> -- <words...>` for one command, `project <proj
 A project approval never covers a `no-mistakes` drive call, which needs this machine's gate.
 Blank lines and lines starting with `#` are ignored; duplicate settings, duplicate approvals, unknown keys, invalid values or an unreadable file refuse a job that would offload (`--remote`, or an approved command with `offload`) with an error naming the file and problem, while every other heavy job prints one warning and runs locally under the local slot.
 An approval covers the project named by the caller's `--project`, which also accepts clone or current-repository paths as described by [`fm-heavy.sh --help`](../bin/fm-heavy.sh); a job with no project never leaves this machine.
-Command approval words are separated by whitespace and must match the caller's argument vector exactly; the command-only `native prefix` options instead match its leading whole words, allowing task-specific trailing arguments.
-A `prefix` without `native` is refused; container approvals remain exact.
+Command approval words are separated by whitespace and must match the caller's argument vector exactly, including task-specific arguments.
 Shell quoting and expansion are not interpreted.
-Exact command approvals take precedence over prefixes, followed by the longest matching prefix, a named project approval, and a wildcard project approval.
+Exact command approvals take precedence over a named project approval, followed by a wildcard project approval.
 For example:
 
 ```text
@@ -1272,7 +1271,7 @@ The destination's capacity is independent of local capacity; `host-slots 2` perm
 The destination's own heavy commands keep using the original lock unchanged; the [runner's header](../bin/fm-heavy-remote-runner.py) owns additional slot admission and host-waiter priority.
 No running job is stopped for another.
 Set the count only after checking that concurrent job memory caps, including each job's services, fit the destination's existing memory and container VM allocation.
-An approved container job without output return that it cannot take yet, because it is busy, unreachable or still running an unknown job, waits for a local slot while it keeps checking, and moves to whichever frees first, so queued work drains to the destination.
+An approved container job that it cannot take yet, because it is busy, unreachable or still running an unknown job, waits for a local slot while it keeps checking, and moves to whichever frees first, so queued work drains to the destination.
 A busy destination is checked every two seconds and the host itself every 30 seconds.
 When snapshot creation fails, preparation cannot transfer or check out the candidate, or the command is not run from a repository root, the command joins the normal local queue instead.
 A job that ends up running locally records its last reason in `fallback`.
@@ -1291,20 +1290,20 @@ A command approval may instead carry `native` to run directly on the macOS desti
 Native approvals refuse `image=` and `service=` options and refuse a non-macOS destination; project-wide native approvals are not supported.
 Native commands skip automatic Node runtime and dependency preparation, share host slots and command timeouts with container jobs, and must manage only their own simulators.
 For test, e2e and build commands, a matching native approval requires explicit `--remote`; without it the invocation refuses before execution, including when `offload` is configured.
-For example, these approvals permit only the named native command families:
+For example, these approvals permit only the exact native commands shown:
 
 ```text
-command truck-pos native prefix -- sh apps/register-native/tools/simulator-shots.sh
-command truck-pos native prefix -- swift test
-command truck-pos native prefix -- xcodebuild -sdk iphonesimulator
+command truck-pos native -- sh apps/register-native/tools/simulator-shots.sh --task ipad-task --feature checkout --out pictures
+command truck-pos native -- swift test
+command truck-pos native -- xcodebuild -sdk iphonesimulator -scheme Register build
 ```
 
-Use `--output-dir <relative-job-directory> --output-to <absolute-local-directory>` with `--remote --task <id>` to bring pictures or other regular output files back into a new directory under the invoking home's `data/<id>/`.
+For a matching native approval, use `--output-dir <relative-job-directory> --output-to <absolute-local-directory>` with `--remote --task <id>` to bring pictures or other regular output files back into a new directory under the invoking home's `data/<id>/`.
 The [entry point's help](../bin/fm-heavy.sh) owns output path requirements and the fixed file and size caps; the [runner's header](../bin/fm-heavy-remote-runner.py) owns archive verification and extraction.
 The job result records output counts, bytes, archive checksum and any packaging or collection error.
 Missing or invalid output rejects a command that passed; a command that failed or timed out keeps its own outcome and exit code, with the output error recorded beside it, both during direct collection and reconciliation.
 Output is returned after command failure too when it is available and valid.
-Native and output-return jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
+Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
 The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 Picture return uses the same approved `fm-heavy.sh --remote` route.
 The Codex launch consent additionally names native builds, limited to matching native command approvals through that entry point.

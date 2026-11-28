@@ -41,7 +41,7 @@
 # waiting for it, and neither kind is ever stopped for the other. With --image the
 # command runs inside that Linux container image on the host (see the runner).
 # --native uses the host execute step on macOS, without an image, services or
-# automatic dependency preparation. Native jobs and output-return jobs refuse
+# automatic dependency preparation. Native jobs refuse
 # local fallback; busy/unreachable/earlier-running admission returns to the caller
 # for remote-only retry, while genuine preparation refusals reject.
 # --output-dir is packed after execution; the client verifies its bounded archive and extracts regular files into a new --output-to directory
@@ -273,7 +273,7 @@ collect_output() {
       '.destination == $to and .sha256 == $sha' "$jdir/output-receipt.json" >/dev/null; then return 0; fi
   # Bound the transfer even if the host's archive is corrupt or replaced.
   while :; do
-    bgssh "$stage/output.tar" "head -c 67108865 $rdir/output.tar"
+    bgssh "$stage/output.tar" "head -c 536870913 $rdir/output.tar"
     rc=$?
     [ -z "$sig" ] || return 255
     [ "$rc" -ne 0 ] || break
@@ -405,6 +405,11 @@ for open in "$open_records"/*.json; do
   [ -z "$sig" ] || finish cancelled $((128 + sig))
   fallback "$blocked"
 done
+# Reconciliation can populate this request's destination with an earlier result.
+if [ -n "$output_dir" ] && ! python3 "$SELF_DIR/fm-heavy-remote-runner.py" validate-output "$output_dir" "$output_to" "$output_root"; then
+  emit command_not_started true
+  finish rejected 65
+fi
 # The host's own heavy jobs come first; the runner checks capacity and native waiters.
 "${SSH[@]}" "$host" "python3 - busy $host_slots" < "$SELF_DIR/fm-heavy-remote-runner.py" >/dev/null 2>>"$stage/ssh.err"
 case $? in 0) ;; 12) fallback destination-busy ;; *) fallback unreachable ;; esac
