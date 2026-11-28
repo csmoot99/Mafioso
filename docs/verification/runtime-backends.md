@@ -813,12 +813,12 @@ Refreshed 2026-11-28 on Linux with codex-cli 0.171.0 for the native iPad lane.
 With `CODE_ROOT` naming the Firstmate code root and the working directory at that root, the focused command was:
 
 ```sh
-bash "$CODE_ROOT/bin/fm-test-run.sh" --jobs 1 tests/fm-heavy-remote.test.sh tests/fm-spawn-launch-env.test.sh tests/fm-codex-hook-layer-live-e2e.test.sh
+bash "$CODE_ROOT/bin/fm-test-run.sh" --jobs 1 tests/fm-spawn-launch-env.test.sh tests/fm-codex-hook-layer-live-e2e.test.sh
 ```
 
-It reported `FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=507392`.
-The live guard reported `ok - codex codex-cli 0.171.0 renders remote consent for configured ships and scouts only`, including the native-build approval boundary in the real rendered launch instructions.
-This refresh verifies configuration rendering; it does not establish reviewer acceptance of a native build or exercise Xcode or simulators.
+It reported `FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=127206`.
+The live guard reported `ok - codex codex-cli 0.171.0 renders remote consent for configured ships and scouts only`, including native-build and task-scoped picture-return approval boundaries in the real rendered launch instructions.
+This refresh verifies configuration rendering; it does not establish reviewer acceptance of a native build or picture-return invocation, or exercise Xcode or simulators.
 
 ## Codex crewmate safety posture
 
