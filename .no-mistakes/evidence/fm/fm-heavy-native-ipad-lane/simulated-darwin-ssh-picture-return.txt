@@ -1,0 +1,98 @@
+SIMULATION: real fm-heavy.sh, real OpenSSH to a throwaway Linux container; ONLY the host's sys.platform check is faked to darwin. No Mac, Xcode or simulator involved.
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+image never-used:1
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+command truck-pos native -- sh t/symlink.sh
+command truck-pos native -- sh t/fail.sh
+command truck-pos native -- sh t/slow.sh
+
+=== A. pictures come back (host busy at first, then free)
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/shots -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+shots on Linux as lab in /home/lab/.fm-heavy-remote/1795904333-1807565-15454/work args: --task ipad-task --out pictures
+99a4d9378b4942bcda0396575b8ac0af5620abdc6633c78aa869ad7dc9d6525e  pictures/home.png
+2b08e396e14fefc1ba2ba3e7142412e8d309d0be698b40455e00bea860dc9ff3  pictures/checkout/receipt.png
+[exit 0]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"pass","exit":0,"job":true,"command_exit":0,"entry_kind":"execution","fallback":null}
+./checkout/receipt.png
+./home.png
+99a4d9378b4942bcda0396575b8ac0af5620abdc6633c78aa869ad7dc9d6525e  home.png
+2b08e396e14fefc1ba2ba3e7142412e8d309d0be698b40455e00bea860dc9ff3  checkout/receipt.png
+home.png:             PNG image data, 320 x 240, 8-bit/color RGB, non-interlaced
+checkout/receipt.png: PNG image data, 320 x 240, 8-bit/color RGB, non-interlaced
+result.json:
+{"outcome":"exited","exit_code":0,"output":{"directory":"pictures","files":2,"bytes":2674,"error":null},"artifacts":{"run.log":{"bytes":300,"sha256":"105c765142452c00a3630b10275fcbffc44951c273fc4b1bbf3bffefadb551d3"},"output.tar":{"bytes":10240,"sha256":"3f3e9c107bf71935e5ca52d01937167de6ffd9de121b24b3585bd9e0b7fbce61"}}}
+[leftover staging dirs] exists link shots 
+[host job dirs] 
+
+=== B. native build class
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+command truck-pos native -- sh t/symlink.sh
+command truck-pos native -- sh t/fail.sh
+command truck-pos native -- sh t/slow.sh
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/build-shots -- sh t/shots.sh --task ipad-task --out pictures
+shots on Linux as lab in /home/lab/.fm-heavy-remote/1795904335-1808456-30791/work args: --task ipad-task --out pictures
+99a4d9378b4942bcda0396575b8ac0af5620abdc6633c78aa869ad7dc9d6525e  pictures/home.png
+2b08e396e14fefc1ba2ba3e7142412e8d309d0be698b40455e00bea860dc9ff3  pictures/checkout/receipt.png
+[exit 0]
+[record] {"class":"build","host":"fm-lab-linux","outcome":"pass","exit":0,"job":true,"command_exit":0,"entry_kind":"execution","fallback":null}
+
+=== C. symlink in output is rejected even though the command passed
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/leak -- sh t/symlink.sh
+output return failed: [Errno 40] Too many levels of symbolic links: 'leak.png'
+fm-heavy-remote: result rejected: output return failed (kept in $LAB/home/state/heavy-remote/1795904336-1808816-25709)
+[exit 65]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"rejected","exit":65,"job":true,"command_exit":0,"entry_kind":"execution","fallback":null}
+
+=== D. missing output directory rejects
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir nothing --output-to $LAB/home/data/ipad-task/missing2 -- sh t/shots.sh --task ipad-task --out pictures
+shots on Linux as lab in /home/lab/.fm-heavy-remote/1795904339-1809486-7946/work args: --task ipad-task --out pictures
+99a4d9378b4942bcda0396575b8ac0af5620abdc6633c78aa869ad7dc9d6525e  pictures/home.png
+2b08e396e14fefc1ba2ba3e7142412e8d309d0be698b40455e00bea860dc9ff3  pictures/checkout/receipt.png
+output return failed: [Errno 2] No such file or directory: 'nothing'
+fm-heavy-remote: result rejected: output return failed (kept in $LAB/home/state/heavy-remote/1795904339-1809486-7946)
+[exit 65]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"rejected","exit":65,"job":true,"command_exit":0,"entry_kind":"execution","fallback":null}
+
+=== E. failed command keeps its exit code, returns nothing
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/failed -- sh t/fail.sh
+xcodebuild failed
+[exit 65]
+[record] {"class":"build","host":"fm-lab-linux","outcome":"failed","exit":65,"job":true,"command_exit":65,"entry_kind":"execution","fallback":null}
+
+=== F. timeout returns nothing
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/slow -- sh t/slow.sh
+[exit 124]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"timeout","exit":124,"job":true,"command_exit":143,"entry_kind":"execution","fallback":null}
+
+=== G. second run to the same destination is refused, original untouched
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/shots -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination already exists
+[exit 2]
+./checkout/receipt.png
+./home.png
+
+[data/ipad-task] build-shots exists link shots 
+[host job dirs] 
+[open records] 0
+=== summary tool
+project    class  jobs  failed  wait_avg_s  wait_max_s  run_avg_s  run_max_s  wait_pct  peak_mib  unknown_peak  host                   prepare_avg_s  collect_avg_s
+truck-pos  build  2     1       0           0           1          1          0         unknown   2             fm-lab-linux           1              0
+truck-pos  e2e    8     7       5           20          3          12         73        unknown   8             fm-lab-linux           0              0
+truck-pos  e2e    1     1       7           7           unknown    unknown    100       unknown   1             fm-lab-nohost.invalid  unknown        unknown
+truck-pos  test   1     0       1           1           0          0          100       unknown   1             fm-lab-linux           0              0

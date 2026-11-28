@@ -1,0 +1,35 @@
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+=== host's own heavy slot held for the whole wait (real flock on the SSH host)
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/busy -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy.sh: remote admission timed out waiting for fm-lab-linux (destination-busy)
+[exit 76]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"queue-timeout","exit":76,"job":false,"command_exit":null,"entry_kind":"not-started","fallback":"destination-busy"}
+=== local slot is free the whole time, yet nothing ran locally:
+ls: cannot access 'pictures': No such file or directory
+ls: cannot access '$LAB/home/data/ipad-task/busy': No such file or directory
+[host job dirs] 
+
+=== host slot released during the wait: the queued job is then sent (and this Linux host refuses native)
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/busy2 -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-linux (destination-busy); remote-only job stays queued
+fm-heavy-remote: native jobs require macOS without an image or services
+[exit 65]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"rejected","exit":65,"job":true,"command_exit":null,"entry_kind":"not-started","fallback":null}
+[host job dirs] 

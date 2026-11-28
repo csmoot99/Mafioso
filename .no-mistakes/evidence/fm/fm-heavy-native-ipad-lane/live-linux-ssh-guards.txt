@@ -1,0 +1,167 @@
+=== 1. native approval on a real non-macOS SSH host
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+command truck-pos -- sh t/echo.sh container-route
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/first -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy-remote: native jobs require macOS without an image or services
+[exit 65]
+[record] {"class":"e2e","host":"fm-lab-linux","outcome":"rejected","exit":65,"job":true,"command_exit":null,"entry_kind":"not-started","fallback":null}
+ls: cannot access '$LAB/home/data/ipad-task': No such file or directory
+[host job dirs] 
+=== 2. native approval without --remote (plain, and with offload)
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: native-approved command needs --remote
+[exit 2]
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+offload
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: native-approved command needs --remote
+[exit 2]
+ls: cannot access 'pictures': No such file or directory
+=== 3. only the exact command / approved class
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+project truck-pos
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task other-task --out pictures
+fm-heavy.sh: --remote command/class is not approved for this project
+[exit 2]
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task ipad-task --out pictures --extra
+fm-heavy.sh: --remote command/class is not approved for this project
+[exit 2]
+
+$ fm-heavy.sh --class image --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: --remote command/class is not approved for this project
+[exit 2]
+--- output flags on a non-native (project) approval
+
+$ fm-heavy.sh --class test --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/x -- sh t/echo.sh other
+fm-heavy.sh: output return requires a native command approval
+[exit 2]
+=== 4. invalid native approvals
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native image=foo:1 -- sh t/shots.sh --task ipad-task --out pictures
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: malformed $LAB/home/config/heavy-remote: invalid line 3 (see --help)
+[exit 2]
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+project truck-pos native
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: malformed $LAB/home/config/heavy-remote: invalid line 3 (see --help)
+[exit 2]
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+service db postgres:16 5432 512m
+command truck-pos native service=db -- sh t/shots.sh --task ipad-task --out pictures
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: malformed $LAB/home/config/heavy-remote: invalid line 4 (see --help)
+[exit 2]
+=== 5. unsafe output paths
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir ../pictures --output-to $LAB/home/data/ipad-task/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output path has an empty, dot or parent component
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir /etc --output-to $LAB/home/data/ipad-task/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output path must be relative
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/exists -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination already exists
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination must be inside the task data folder
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/outside/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination must be inside the task data folder
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/../other-task/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output path has an empty, dot or parent component
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/other-task/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination must be inside the task data folder
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/link/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: [Errno 20] Not a directory: 'link'
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to relative/a -- sh t/shots.sh --task ipad-task --out pictures
+refused output: output destination and task data root must be absolute
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task .. --project truck-pos --remote --output-dir pictures --output-to $LAB/home/a -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: output return needs --remote, --task, --output-dir and --output-to
+[exit 2]
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --output-dir pictures --output-to $LAB/home/data/ipad-task/a -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy.sh: output return needs --remote, --task, --output-dir and --output-to
+[exit 2]
+[outside dir entries] 0
+[host job dirs] 
+=== 6. unreachable host (real ssh, unresolvable name): stays remote-only, then queue-timeout
+host fm-lab-nohost.invalid
+timeout 6
+offload
+command truck-pos native -- sh t/shots.sh --task ipad-task --out pictures
+
+$ fm-heavy.sh --class e2e --task ipad-task --project truck-pos --remote --output-dir pictures --output-to $LAB/home/data/ipad-task/unreach -- sh t/shots.sh --task ipad-task --out pictures
+fm-heavy-remote: waiting for fm-lab-nohost.invalid (unreachable); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-nohost.invalid (unreachable); remote-only job stays queued
+fm-heavy-remote: waiting for fm-lab-nohost.invalid (unreachable); remote-only job stays queued
+fm-heavy.sh: remote admission timed out waiting for fm-lab-nohost.invalid (unreachable)
+[exit 76]
+[record] {"class":"e2e","host":"fm-lab-nohost.invalid","outcome":"queue-timeout","exit":76,"job":false,"command_exit":null,"entry_kind":"not-started","fallback":"unreachable"}
+ls: cannot access 'pictures': No such file or directory
+ls: cannot access '$LAB/home/data/ipad-task/unreach': No such file or directory
+=== 7. standard (non-native) approval still works over real ssh
+
+--- config/heavy-remote
+host fm-lab-linux
+timeout 12
+command truck-pos -- sh t/echo.sh container-route
+
+$ fm-heavy.sh --class test --task ipad-task --project truck-pos --remote -- sh t/echo.sh container-route
+ran container-route on Linux
+no node_modules prepared
+[exit 0]
+[record] {"class":"test","host":"fm-lab-linux","outcome":"pass","exit":0,"job":true,"command_exit":0,"entry_kind":"execution","fallback":null}
+
+$ fm-heavy.sh --class build --task ipad-task --project truck-pos --remote -- sh t/echo.sh container-route
+fm-heavy.sh: --remote command/class is not approved for this project
+[exit 2]
+[host job dirs] 

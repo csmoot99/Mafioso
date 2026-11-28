@@ -1,0 +1,123 @@
+FM_TEST_BEGIN 2026-11-28T22:04:47Z tests/fm-heavy-remote.test.sh family=unclassified expected_gate_skip=none
+ok - fm-heavy: native approvals match every command word and task-specific argument exactly
+ok - fm-heavy: native bypasses global image and Node preparation, shares slots, and refuses incompatible options and Linux
+ok - fm-heavy: native builds use explicit remote approval and build records; container builds remain local
+ok - fm-heavy: native and output jobs retry a verified absent interrupted upload remotely without duplicate execution
+ok - fm-heavy: output-only rejection preserves verified command evidence and execution counts directly and after recovery
+ok - fm-heavy: native approvals require --remote, with or without offload and independent of local occupancy
+ok - fm-heavy: native and output jobs wait remotely for client/host capacity, connectivity and earlier jobs, then run once
+ok - fm-heavy: remote-only admission timeout is bounded and distinguishable from rejection or command timeout
+ok - fm-heavy: failed and timed-out commands retain their results and return no output, directly and after reconciliation
+ok - fm-heavy: extraction retries completely, cleans partial files and never replaces a destination that appears during extraction
+ok - fm-heavy: nested regular pictures and large pictures return into task data and are recorded
+ok - fm-heavy: output return requires a native command approval before any host contact
+ok - fm-heavy: reconciliation rechecks the destination before a replacement can consume a host slot
+ok - fm-heavy: output paths, symlinks, special files, missing output and size overflow refuse safely
+ok - fm-heavy: the receiver checks archive integrity, size, traversal, symlinks and hardlinks independently
+ok - fm-heavy: lost connections preserve pictures, original destinations and completed collection across recovery
+ok - fm-heavy: clone and repository paths use named approvals, options and records without approving other projects
+ok - fm-heavy --remote: the exact candidate runs on the host and the record has every stage
+ok - fm-heavy --remote: only origin's default comparison ref and its history survive clean and dirty exports
+ok - fm-heavy --remote: unexpected origin/HEAD omits comparison refs without falling back locally
+ok - fm-heavy --remote: snapshot contains current files, excludes ignored files and preserves source state
+ok - fm-heavy --remote: untracked-only trees are snapshotted when Git status hides untracked files
+ok - fm-heavy --remote: snapshot failures stay local without sending content or changing source state
+ok - fm-heavy --remote: bundle failures and signals preserve source state
+ok - fm-heavy --remote: off unless asked, and only the one approved command from a valid config
+ok - fm-heavy --remote: an unreachable, busy or ineligible destination runs the command locally and says why
+ok - fm-heavy: checkout refusal preserves capacity when follow-up cleanup is unavailable
+ok - fm-heavy --remote: a failing command is a failure with its own status, log kept
+ok - fm-heavy --remote: a timeout stops the job's own process group and nothing else
+ok - fm-heavy --remote: a process the job leaves behind is stopped with it
+ok - fm-heavy --remote: a killed job or a dead supervisor is never a pass, and its processes are cleaned up
+ok - fm-heavy --remote: a lost connection is reconciled with the job's record, never answered with a second run
+ok - fm-heavy --remote: a job that cannot be reached is unknown, kept, and never retried
+ok - fm-heavy --remote: a missing, wrong-candidate, wrong-command, partial or replayed result is rejected, never green
+ok - fm-heavy --remote: a duplicate delivery is refused by the host's started marker and never runs twice
+ok - fm-heavy-summary: verified reconciliations count once and unresolved jobs stay visible
+ok - fm-heavy --remote: an unknown job blocks a second job while it runs, then is collected for its own record and cleaned up
+ok - fm-heavy --remote: dropped collections, bad results, jobs that never arrived and orphaned groups all reconcile safely
+ok - fm-heavy: a live collection owner cannot hide orphaned work from admission
+ok - fm-heavy: supervisor loss after reconciliation cannot free an occupied slot for remote admission
+ok - fm-heavy: native and remote admission wait for orphaned command descendants after supervisor loss
+ok - fm-heavy: concurrent lanes serialize abandoned-result collection and preserve the outcome
+ok - fm-heavy-remote-runner: a start that died before recording an owner cannot hold the destination for ever
+ok - fm-heavy --remote: a signalled wrapper stops its own job, records it, and leaves the rest alone
+ok - fm-heavy --remote: the last config line counts without a trailing newline
+ok - fm-heavy --remote: a signal while the destination is probed or the bundle made cancels the job instead of running it locally
+ok - fm-heavy --remote: a signal only the wrapper hears still stops a fallback from running locally
+ok - fm-heavy --remote: a signal from collection to the final cleanup cancels the job instead of judging its result
+ok - fm-heavy --remote: a signal while an earlier job is checked leaves its record open and starts nothing
+ok - fm-heavy --remote: a result check that dies on its own rejects the result
+ok - fm-heavy --remote: a dropped collection is retried, and an unreachable one keeps the result for reconciliation
+ok - fm-heavy --remote: a transfer cut short leaves nothing on the host and the destination usable
+ok - fm-heavy --remote: a job cancelled on the host is never green, even when its command exits 0
+ok - fm-heavy-remote-runner: EPERM from a group of zombies means the group is gone, so the result is still published
+ok - fm-heavy-remote-runner: digest mismatches and foreign directories are refused before anything runs
+ok - fm-heavy-summary: local and remote jobs get their own rows with preparation and collection time
+ok - fm-heavy: scoped approvals, automatic offload, classes and malformed refusal
+ok - fm-heavy: a bad config refuses only offloading jobs; other jobs warn once and run locally
+ok - fm-heavy: queued approved jobs, including dirty work, move to the free host
+ok - fm-heavy: a signal while a job checks both queues stops it before it runs anywhere
+ok - fm-heavy: verified pre-command cancellations are not-started directly and after reconciliation
+ok - fm-heavy: cached dependencies refresh on lockfile change; runtime/install failures and preparation timeout return locally with evidence
+ok - fm-heavy: each project runs on the node and pnpm it pins; a missing node or no pnpm is a clear refusal
+ok - fm-heavy: a project with no dependencies needs no lockfile; a pinned node and declared dependencies still refuse
+ok - fm-heavy --remote: a command missing on the host is a cannot-run failure, not a preparation failure
+ok - fm-heavy: approved Playwright e2e commands prepare browsers before execution
+ok - fm-heavy: npm lock caching and nvmrc compatibility are enforced
+ok - fm-heavy: project and every-project approvals cover tests and e2e only, with a project, never drive calls
+ok - fm-heavy: the host's own jobs go first, and no running job is stopped for another
+ok - fm-heavy: two host slots include native jobs, preserve native priority and admit two sent jobs
+ok - fm-heavy: an image line runs the job inside that container and removes it
+ok - fm-heavy: fixed container limits permit many-file installs; command exit 78 stays failed
+ok - fm-heavy --remote: services start before the job with their settings and are removed on pass, failure, timeout, cancel and reconciliation, whatever the spacing of their lines
+# all fm-heavy-remote tests passed
+FM_TEST_END 2026-11-28T22:10:23Z tests/fm-heavy-remote.test.sh exit=0 duration_ms=336599 gate_skip=false
+FM_TEST_BEGIN 2026-11-28T22:10:23Z tests/fm-spawn-launch-env.test.sh family=backend-dispatch expected_gate_skip=none
+ok - Codex remote-source consent uses root approvals and retains the invoking home
+ok - Codex gets isolated browser environment, unchanged safety flags, and owned cleanup on success/failure
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - ship launch with no allowlist starts its agent with the configured values, from the pane export and the launch command alike
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - ship launch under an enabled allowlist carries the configured values through the cleared environment, overriding a contrary pane value
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - an absent config/launch-env changes nothing about the launch
+ok - a secondmate inherits config/launch-env and its own launch starts with the values
+ok - a compound raw launch command still starts its agent with the configured values
+ok - a malformed line, an invalid or repeated name, or a non-regular file refuses the launch before anything mutates
+ok - a reserved name refuses the launch and names the offending assignment
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - relaunch rebuilds the configured values for the replacement agent in both allowlist postures
+FM_TEST_END 2026-11-28T22:11:09Z tests/fm-spawn-launch-env.test.sh exit=0 duration_ms=45326 gate_skip=false
+FM_TEST_BEGIN 2026-11-28T22:11:09Z tests/fm-codex-hook-layer-live-e2e.test.sh family=live-harness-optin expected_gate_skip=live-capability
+ok - codex codex-cli 0.171.0 still publishes the hook feature flag firstmate enables
+ok - codex codex-cli 0.171.0 accepts a firstmate crewmate launch with its hook layer enabled
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - codex codex-cli 0.171.0 loads every firstmate session-flag hook from the crewmate launch with its exact command (handoff-first)
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+warning: no Playwright Chromium in the user cache; Codex browser setup skipped
+ok - codex codex-cli 0.171.0 loads every firstmate session-flag hook from the crewmate launch with its exact command (compact-first)
+ok - codex codex-cli 0.171.0 renders the crewmate launch sandboxed under auto-review with only its task channels writable
+ok - codex codex-cli 0.171.0 renders remote consent for configured ships and scouts only
+# all fm-codex-hook-layer-live-e2e tests passed
+FM_TEST_END 2026-11-28T22:11:43Z tests/fm-codex-hook-layer-live-e2e.test.sh exit=0 duration_ms=34545 gate_skip=false
+FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=416571
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=1 duration_ms=45326 failed=0
+FM_TEST_SUMMARY_FAMILY family=live-harness-optin count=1 duration_ms=34545 failed=0
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=336599 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-heavy-remote.test.sh duration_ms=336599
+FM_TEST_SLOWEST rank=2 script=tests/fm-spawn-launch-env.test.sh duration_ms=45326
+FM_TEST_SLOWEST rank=3 script=tests/fm-codex-hook-layer-live-e2e.test.sh duration_ms=34545
