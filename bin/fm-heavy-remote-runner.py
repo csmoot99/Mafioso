@@ -8,6 +8,9 @@ Internal launches:
        fm-heavy-remote-runner.py guard <jobdir> <slot-fd>
        fm-heavy-remote-runner.py supervise <jobdir> <slot-fd> <ready-fd>
        fm-heavy-remote-runner.py container|execute <jobdir> [<slot-fd> <ready-fd> <supervisor-pid> <supervisor-start>]
+Client-side output validation:
+       fm-heavy-remote-runner.py validate-output <relative-source> <destination> <task-data-root>
+       fm-heavy-remote-runner.py receive-output <archive> <destination> <task-data-root> <result-json>
 
 The client ships this file with each job, so nothing is installed on the remote
 host. It needs python3 (stdlib), git and ps, and runs on macOS and Linux.
@@ -25,23 +28,37 @@ lockfile/package settings and runtime versions. Each job has private modules.
 A job directory lives under ~/.fm-heavy-remote and holds manifest.json (project,
 class, job id, candidate sha, command argv and its digest, bundle digest,
 timeout, image, services and job env) and src.bundle (the candidate revision, the default-branch comparison ref and their history).
+An explicit native manifest requires macOS, refuses images/services, and uses
+execute without Node preparation. Host slots, supervision and timeout are shared
+with container jobs. Native commands must manage only their own simulators.
+An optional output_dir is relative to work, with no empty, dot or parent parts.
+After successful execution and group cleanup, regular files only are packed as output.tar;
+symlinks on any directory or file path and special files are refused. Both the
+archive and file contents are capped at 512 MiB, with at most 4096 files. Result
+output records directory, files, bytes and error; artifacts records archive size
+and SHA-256. Client receive-output checks those before extracting, rejects links,
+duplicate paths and traversal, and creates a new directory inside the task data
+root without following symlinks or overwriting existing files. Extraction uses a
+private sibling directory and publishes with an exclusive atomic rename, so a
+failed extraction leaves the final destination available for recovery. Failed or
+timed-out commands produce no output archive; collection errors reject a passing command.
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional
-slots use <lock>.remote.<number>, preferred over the original lock so native
-jobs can still start unchanged. A detached guard retains the kernel lock until
+slots use <lock>.remote.<number>, preferred over the original lock so the host's
+own jobs can still start unchanged. A detached guard retains the kernel lock until
 both the supervisor exits and the reported command group stops, including any
 surviving descendants. Supervisor loss therefore cannot free capacity for either
-native or remote admission. The command closes its inherited slot descriptor
+host or remote admission. The command closes its inherited slot descriptor
 before preparing dependencies or launching the approved command.
 Live <lock>.waiting pid markers and childless `flock <lock> <command>` processes
-prevent admission, preserving priority for native jobs already waiting. Descriptor
+prevent admission, preserving priority for host jobs already waiting. Descriptor
 forms of flock are matched through /proc on Linux or the system lsof on macOS.
 No running job is stopped for another.
 
-busy      Prints busy and exits 12 when capacity is full or native work awaits, else
+busy      Prints busy and exits 12 when capacity is full or host work awaits, else
           prints free. It needs no job directory.
-start     Exits 12, having created nothing, when capacity is full or native work
+start     Exits 12, having created nothing, when capacity is full or host work
           awaits. Otherwise it refuses a second start of the same job, verifies the bundle and command
           digests, clones the bundle, checks out and verifies the exact sha, then
           launches a detached guard and supervisor and prints "started". It exits
@@ -99,6 +116,7 @@ group are recorded with their start times in owner.json, and a pid whose start
 time differs is left alone.
 """
 
+import ctypes
 import fcntl
 import glob
 import hashlib
@@ -110,14 +128,167 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import tarfile
 import time
 
 ROOT = os.path.join(os.path.expanduser("~"), ".fm-heavy-remote")
 SCHEMA = "fm-heavy-remote.v1"
 HOST_LOCK = os.environ.get("FM_HEAVY_HOST_LOCK", "/tmp/fm-heavy.lock")
 BUSY = 12
+OUTPUT_LIMIT = 512 << 20
+OUTPUT_FILES = 4096
+
+
+def relative_parts(value):
+    if not isinstance(value, str) or not value or value.startswith("/") or "\0" in value:
+        raise ValueError("output path must be relative")
+    parts = value.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise ValueError("output path has an empty, dot or parent component")
+    return parts
+
+
+def open_directory(parts, create=False):
+    """Walk from / without following symlinks, retaining the final directory fd."""
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def output_destination(destination, root):
+    if not os.path.isabs(destination) or not os.path.isabs(root):
+        raise ValueError("output destination and task data root must be absolute")
+    # Validate raw components before normalization can hide traversal.
+    parts, root_parts = relative_parts(destination[1:]), relative_parts(root[1:])
+    if parts[:len(root_parts)] != root_parts or len(parts) <= len(root_parts):
+        raise ValueError("output destination must be inside the task data folder")
+    for length in range(1, len(parts) + 1):
+        try:
+            fd = open_directory(parts[:length])
+        except FileNotFoundError:
+            break
+        os.close(fd)
+        if length == len(parts):
+            raise ValueError("output destination already exists")
+    return parts
+
+
+def pack_output(jdir, directory):
+    """Only regular files from a relative work directory; no links on either path."""
+    parts = relative_parts(directory)
+    base = open_directory(relative_parts(os.path.join(jdir, "work")[1:]) + parts)
+    archive = os.path.join(jdir, "output.tar")
+    count = total = 0
+    try:
+        target = os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(target, "wb") as target_handle, tarfile.open(fileobj=target_handle, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for directory_path, dirs, files, fd in os.fwalk(".", dir_fd=base, follow_symlinks=False):
+                for name in dirs:
+                    if not stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                        raise ValueError("output contains a symlink directory")
+                for name in files:
+                    file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                    with os.fdopen(file_fd, "rb") as handle:
+                        info = os.fstat(handle.fileno())
+                        if not stat.S_ISREG(info.st_mode):
+                            raise ValueError("output contains a non-regular file")
+                        count += 1
+                        total += info.st_size
+                        if count > OUTPUT_FILES or total > OUTPUT_LIMIT:
+                            raise ValueError("output exceeds the 4096-file or 512 MiB cap")
+                        member = tarfile.TarInfo(os.path.join(directory_path, name)[2:])
+                        member.size, member.mode = info.st_size, 0o600
+                        tar.addfile(member, handle)
+                        if tar.fileobj.tell() > OUTPUT_LIMIT:
+                            raise ValueError("output archive exceeds 512 MiB")
+        if os.path.getsize(archive) > OUTPUT_LIMIT:
+            raise ValueError("output archive exceeds 512 MiB")
+    finally:
+        os.close(base)
+    return {"directory": directory, "files": count, "bytes": total, "error": None}
+
+
+def publish_output(parent, staging, destination):
+    """Atomically publish a completed directory without replacing any target."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    name, flag = ("renameatx_np", 4) if sys.platform == "darwin" else ("renameat2", 1)
+    rename = getattr(libc, name, None)
+    if rename is None:
+        raise ValueError("output publication requires an exclusive rename operation")
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(staging), parent, os.fsencode(destination), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
+
+def receive_output(archive, destination, root, result):
+    parts = output_destination(destination, root)
+    expected = read_json(result)["artifacts"]["output.tar"]
+    size = os.path.getsize(archive)
+    if size > OUTPUT_LIMIT:
+        raise ValueError("output archive exceeds 512 MiB")
+    if size != expected["bytes"] or sha256_file(archive) != expected["sha256"]:
+        raise ValueError("output archive size or checksum mismatch")
+    with tarfile.open(archive, "r:") as tar:
+        members, names, total = [], set(), 0
+        for member in tar:
+            relative_parts(member.name)
+            if not member.isfile() or member.name in names or member.size < 0:
+                raise ValueError("output archive contains links, special files or duplicate paths")
+            names.add(member.name)
+            members.append(member)
+            total += member.size
+            if len(members) > OUTPUT_FILES or total > OUTPUT_LIMIT:
+                raise ValueError("output archive exceeds the 4096-file or 512 MiB cap")
+        for name in names:
+            parts_of_name = relative_parts(name)
+            if any("/".join(parts_of_name[:n]) in names for n in range(1, len(parts_of_name))):
+                raise ValueError("output archive has conflicting file and directory paths")
+        parent = open_directory(parts[:-1], create=True)
+        staging = ".fm-heavy-output-" + os.urandom(16).hex()
+        created = False
+        try:
+            os.mkdir(staging, 0o700, dir_fd=parent)
+            created = True
+            for member in members:
+                path = parts[:-1] + [staging] + relative_parts(member.name)
+                fd = open_directory(path[:-1], create=True)
+                try:
+                    target = os.open(path[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                    with os.fdopen(target, "wb") as handle, tar.extractfile(member) as source:
+                        shutil.copyfileobj(source, handle)
+                finally:
+                    os.close(fd)
+            publish_output(parent, staging, parts[-1])
+            created = False
+        finally:
+            try:
+                if created:
+                    for _, dirs, files, fd in os.fwalk(staging, topdown=False, dir_fd=parent):
+                        for name in files:
+                            os.unlink(name, dir_fd=fd)
+                        for name in dirs:
+                            os.rmdir(name, dir_fd=fd)
+                    os.rmdir(staging, dir_fd=parent)
+            finally:
+                os.close(parent)
+
 
 
 def die(code, message):
@@ -245,7 +416,7 @@ def host_waiting():
         return True
     processes = subprocess.run(["ps", "-axo", "pid=,ppid=,comm=,args="], capture_output=True, text=True)
     if processes.returncode:
-        return True  # Cannot prove native priority, so do not admit a job.
+        return True  # Cannot prove host-job priority, so do not admit a job.
     rows = [line.split(None, 3) for line in processes.stdout.splitlines()]
     children = {row[1] for row in rows if len(row) == 4}
     for row in rows:
@@ -274,9 +445,9 @@ def host_waiting():
 
 
 def take_host_slot(slots=1):
-    """Take one kernel-owned slot without waiting; native jobs keep slot one.
+    """Take one kernel-owned slot without waiting; host jobs keep slot one.
 
-    The module header owns slot ordering, native priority and lock lifetime.
+    The module header owns slot ordering, host-job priority and lock lifetime.
     """
     if host_waiting():
         return None
@@ -413,6 +584,13 @@ def cmd_start(jdir):
     if hashlib.sha256(b"".join(a.encode() + b"\0" for a in argv)).hexdigest() != manifest.get("command_sha256"):
         die(10, "refused: command digest mismatch")
     services = manifest.get("services") or []
+    if manifest.get("native") and (sys.platform != "darwin" or manifest.get("image") or services):
+        die(14, "refused: native jobs require macOS and cannot use an image or services")
+    if manifest.get("output_dir"):
+        try:
+            relative_parts(manifest["output_dir"])
+        except ValueError as error:
+            die(10, "refused: %s" % error)
     if services:
         docker = find_docker()
         info = subprocess.run([docker, "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True) if docker else None
@@ -647,7 +825,8 @@ def cmd_execute(jdir):
                     die(78, "service %s did not open port %d" % (service["name"], service["port"]))
                 time.sleep(0.5)
     try:
-        prepare_dependencies(os.path.join(jdir, "work"), manifest)
+        if not manifest.get("native"):
+            prepare_dependencies(os.path.join(jdir, "work"), manifest)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         die(78, "remote dependency/runtime preparation failed: %s" % error)
     preparation_step(jdir, "command")
@@ -723,6 +902,15 @@ def cmd_supervise(jdir, slot, ready):
         outcome = "prepare-failed"
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     artifact = os.path.join(jdir, "run.log")
+    artifacts = {"run.log": {"bytes": os.path.getsize(artifact), "sha256": sha256_file(artifact)}}
+    output = None
+    if manifest.get("output_dir") and outcome == "exited" and code == 0:
+        try:
+            output = pack_output(jdir, manifest["output_dir"])
+            archive = os.path.join(jdir, "output.tar")
+            artifacts["output.tar"] = {"bytes": os.path.getsize(archive), "sha256": sha256_file(archive)}
+        except (OSError, ValueError, tarfile.TarError) as error:
+            output = {"directory": manifest["output_dir"], "error": str(error)}
     write_json(os.path.join(jdir, "result.json"), {
         "schema": SCHEMA, "id": manifest["id"],
         "sha": git("-C", work, "rev-parse", "HEAD").stdout.strip(),
@@ -733,7 +921,7 @@ def cmd_supervise(jdir, slot, ready):
         "command_ended_at": command_ended_at if step == "command" else None,
         "run_s": round(time.monotonic() - began, 3), "cpu_usec": int((usage.ru_utime + usage.ru_stime) * 1e6),
         "host": socket.gethostname(),
-        "artifacts": {"run.log": {"bytes": os.path.getsize(artifact), "sha256": sha256_file(artifact)}}})
+        "output": output, "artifacts": artifacts})
 
 
 def cmd_wait(jdir, seconds):
@@ -782,6 +970,18 @@ def cmd_cleanup(jdir):
 
 
 def main():
+    if sys.argv[1:2] in (["validate-output"], ["receive-output"]):
+        if len(sys.argv) != (5 if sys.argv[1] == "validate-output" else 6):
+            die(2, "refused output: wrong argument count (see the header)")
+        try:
+            if sys.argv[1] == "validate-output":
+                relative_parts(sys.argv[2])
+                output_destination(sys.argv[3], sys.argv[4])
+            else:
+                receive_output(*sys.argv[2:])
+        except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
+            die(10, "refused output: %s" % error)
+        return
     if sys.argv[1:2] == ["busy"] and len(sys.argv) in (2, 3):
         cmd_busy(host_slots(sys.argv[2]) if len(sys.argv) == 3 else 1)
         return

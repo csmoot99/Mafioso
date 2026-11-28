@@ -2,7 +2,7 @@
 # fm-heavy.sh - run one heavy command on this machine's shared test slot and
 # record where its time went.
 #
-# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--remote] [--phase <label>] [--reattach] -- <command> [args...]
+# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--remote] [--output-dir <relative-dir> --output-to <absolute-dir>] [--phase <label>] [--reattach] -- <command> [args...]
 #
 # The command runs exactly as workers ran it by hand before this wrapper:
 #   flock -o /tmp/fm-heavy.lock systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 <command>
@@ -55,8 +55,8 @@
 # and slot are null.
 #
 # Remote destination (opt-in): config/heavy-remote approves test and e2e commands
-# on one SSH host; build and image always stay
-# local, since only the result and log come back. Lines (comments start #):
+# on one SSH host, plus explicitly requested native builds. Container builds and
+# image jobs stay local. Lines (comments start #):
 #   host <ssh alias>                    required, one host
 #   command <project> [opt...] -- <words...>
 #                                       approval for one command of one project
@@ -69,6 +69,11 @@
 #                                       a throwaway service container (lowercase name,
 #                                       memory like 512m or 1g, container env) that an
 #                                       approval can start beside each of its jobs
+# Command-only options: native runs on the macOS host through the supervised
+# execute step, skips Node dependency preparation and ignores the global image.
+# It cannot be combined with image= or service=; the command manages only its own
+# simulators. Native-approved test/e2e/build commands need an explicit --remote;
+# without it the invocation is refused before execution, including with offload.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
 # matching approval supplies them: a command line, then project <name>, then
@@ -89,18 +94,18 @@
 # --remote requires an approval and requests remote first. With offload, an
 # approved command automatically tries the host when all local slots are busy;
 # otherwise it runs locally. Without offload or --remote the local behavior is
-# unchanged. The host's own heavy jobs count toward host-slots and
+# unchanged for container approvals. The host's own heavy jobs count toward host-slots and
 # go first: a job is sent only while capacity is free and none of the host's jobs
 # waits for it, and no running job of either kind is stopped for another. Each job
 # waiting for a local slot leaves a <lock>.waiting/<pid> marker for that check,
 # holding the job's --task (an empty line without one). Markers do not guarantee
 # admission order; bin/fm-bearings-snapshot.sh owns their checks projection.
-# An approved job the host cannot take yet because it is busy,
+# An approved container job the host cannot take yet because it is busy,
 # unreachable or still running an unknown job waits for a local slot while it
 # keeps checking: the remote slot every two seconds, the host itself every
 # FM_HEAVY_REMOTE_RECHECK seconds, and it moves to whichever frees first. Any other
 # reason, such as running outside the repository root or a failed snapshot, joins
-# the normal local queue. The last reason is recorded in fallback when the job runs locally. Missing runtimes,
+# the normal local queue. The last reason is recorded in fallback when the job runs locally. For container jobs, missing runtimes,
 # incompatible versions and dependency-install errors before the project command
 # starts return to the local queue with fallback=prepare-failed, preparation_step
 # and preparation_log (the retained host log). Project command failures stay failed.
@@ -109,11 +114,24 @@
 # open-record reconciliation, including concurrent-client ownership.
 # Job copies live in state/heavy-remote/<job> in the root home, and open records
 # in state/heavy-remote/unknown-<host>.
+# --output-dir returns regular files under that relative job work directory to
+# --output-to, a new absolute directory strictly inside $FM_HOME/data/<task>/.
+# Both flags require a native command approval, --remote and --task; symlinks, traversal, existing targets,
+# more than 4096 files or a tar archive over 512 MiB are refused. The verified
+# result records the directory, count, bytes and archive checksum. Output is
+# returned only after command success; output errors reject a passing command.
+# Failed or timed-out commands return their own result without output.
+# Native jobs never fall back to local execution. Busy client
+# lanes, a busy host, earlier running jobs and temporary host unreachability retry
+# in the same queue loop, remotely only. Admission waits at most the configured
+# timeout (default 900 seconds), then returns queue-timeout (76) without execution;
+# the host command has its own timeout using that same setting. Other preparation
+# refusals and failed evidence checks reject the attempt (65).
 #
 # A remote job's record has the same fields plus: host (the alias, "local" for a
 # local run), prepare_s (bundle, transfer and checkout until the job started) and
 # collect_s (fetching and checking the result; both null for a local run),
-# outcome (pass, failed, timeout, rejected, lost, unknown or cancelled; null for
+# outcome (pass, failed, timeout, queue-timeout, rejected, lost, unknown or cancelled; null for
 # a local run), job (the remote job id), candidate (the commit run),
 # snapshot (true when this remote attempt created an uncommitted-work snapshot,
 # otherwise false; reset to false on local fallback),
@@ -187,7 +205,7 @@ fi
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
-class=; task=; project=; remote=; phase=; reattach=
+class=; task=; project=; remote=; phase=; reattach=; output_dir=; output_to=; output_requested=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -195,6 +213,8 @@ while [ "$#" -gt 0 ]; do
     --task) task=${2:-}; shift 2 || break ;;
     --project) project=${2:-}; shift 2 || break ;;
     --remote) remote=1; shift ;;
+    --output-dir) output_requested=1; output_dir=${2:-}; shift 2 || break ;;
+    --output-to) output_requested=1; output_to=${2:-}; shift 2 || break ;;
     --phase) phase=${2:-}; shift 2 || break ;;
     --reattach) reattach=1; shift ;;
     --) shift; break ;;
@@ -251,10 +271,11 @@ fi
 
 rhost=; rslots=; rtimeout=; rimage=; offload=; approved=; rconf=$root/config/heavy-remote; rproblem=
 remote_opts=()
-# The most specific matching approval (level 3 command, 2 project, 1 project *) supplies options.
+# Exact command, named project, wildcard project, in that order.
 select_approval() {
   [ "$1" -gt "$level" ] || return 0
-  level=$1; sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
+  level=$1; sel_native=$o_native
+  sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
 }
 # The declared service line's words after the name, or status 1 when undeclared.
 service_spec() {
@@ -266,16 +287,18 @@ service_spec() {
 }
 # Approval options into o_image, o_services and o_env; returns 1 on an invalid option.
 approval_opts() {
-  o_image=; o_services=(); o_env=()
+  o_image=; o_services=(); o_env=(); o_native=
   local o
   for o; do
     case $o in
+      native) [ -z "$o_native" ] || return 1; o_native=1 ;;
       image=*) [ -z "$o_image" ] && [[ ${o#image=} =~ ^[A-Za-z0-9._/:@-]+$ ]] && o_image=${o#image=} || return 1 ;;
       service=*) [[ ${o#service=} =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1; o_services+=("${o#service=}") ;;
       env=*) [[ ${o#env=} =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]] || return 1; o_env+=("${o#env=}") ;;
       *) return 1 ;;
     esac
   done
+  [ -z "$o_native" ] || { [ -z "$o_image" ] && [ "${#o_services[@]}" -eq 0 ]; }
 }
 if [ -n "$remote" ] && [ ! -e "$rconf" ]; then
   echo "fm-heavy.sh: --remote needs $rconf" >&2; exit 2
@@ -283,7 +306,7 @@ elif [ -e "$rconf" ] && [ ! -r "$rconf" ]; then
   rproblem="cannot read $rconf"
 elif [ -e "$rconf" ]; then
   bad=; approvals=(); request=("$@"); n=0
-  svc_names=(); svc_specs=(); checks=(); level=0; sel_image=; sel_services=; sel_env=
+  svc_names=(); svc_specs=(); checks=(); level=0; sel_native=; sel_image=; sel_services=; sel_env=
   while read -r key rest || [ -n "$key" ]; do
     n=$((n + 1))
     case "$key" in
@@ -313,6 +336,7 @@ elif [ -e "$rconf" ]; then
         words=(); read -r -a words <<< "$rest"
         scope=${words[0]:-}
         approval_opts ${words[@]+"${words[@]:1}"} || bad=${bad:-$n}
+        [ -z "$o_native" ] || bad=${bad:-$n}
         checks+=("$n|$o_image|${o_services[*]-}")
         [[ $scope =~ ^([A-Za-z0-9._-]+|\*)$ ]] || bad=${bad:-$n}
         signature=" project $scope"
@@ -356,6 +380,7 @@ elif [ -e "$rconf" ]; then
   done
   if [ -z "$bad" ] && [ -n "$sel_image" ]; then rimage=$sel_image; fi
   if [ -z "$bad" ]; then
+    if [ -n "$sel_native" ]; then rimage=; remote_opts+=(--native); fi
     for name in $sel_services; do remote_opts+=(--service "$name $(service_spec "$name")"); done
     for kv in $sel_env; do remote_opts+=(--env "$kv"); done
   fi
@@ -363,8 +388,23 @@ elif [ -e "$rconf" ]; then
   elif [ -z "$rhost" ]; then rproblem="malformed $rconf: no host line (see --help)"
   elif [ "${#approvals[@]}" -eq 0 ]; then rproblem="malformed $rconf: no approval line (see --help)"
   fi
-  case "$class" in build|image) approved= ;; esac
+  case "$class" in
+    build) [ -n "$sel_native" ] || approved= ;;
+    image) approved= ;;
+  esac
 fi
+if [ -n "$output_requested" ]; then
+  [ -n "${sel_native:-}" ] || {
+    echo "fm-heavy.sh: output return requires a native command approval" >&2; exit 2; }
+  if [ -z "$output_dir" ] || [ -z "$output_to" ] || [ -z "$remote" ] || ! [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "fm-heavy.sh: output return needs --remote, --task, --output-dir and --output-to" >&2; exit 2
+  fi
+  output_root=${FM_HOME:-$root}/data/$task
+  python3 "$(dirname "$SELF")/fm-heavy-remote-runner.py" validate-output "$output_dir" "$output_to" "$output_root" || exit 2
+  remote_opts+=(--output-dir "$output_dir" --output-to "$output_to" --output-root "$output_root")
+fi
+[ -z "${sel_native:-}" ] || [ -z "$approved" ] || [ -n "$remote" ] || {
+  echo "fm-heavy.sh: native-approved command needs --remote" >&2; exit 2; }
 if [ -n "$rproblem" ]; then
   if [ -n "$remote" ] || { [ -n "$offload" ] && [ -n "$approved" ]; }; then
     echo "fm-heavy.sh: $rproblem" >&2; exit 2
@@ -378,6 +418,9 @@ elif [ -e "$rconf" ]; then
   rtimeout=${rtimeout:-900}
   rslots=${rslots:-1}
 fi
+
+remote_only=$output_requested
+[ -z "$approved" ] || remote_only+=${sel_native:-}
 
 # Keep argv boundaries and empty arguments; use the platform's SHA-256 tool.
 sha256() {
@@ -581,6 +624,7 @@ try_local() {
 # Each client lane keeps its legacy lock through collection; the host runner
 # enforces the global count across clients and native host jobs.
 remote_recheck=0
+queue_deadline=$((SECONDS + ${rtimeout:-900}))
 try_remote() {
   local lane lane_lock
   lane=1
@@ -623,13 +667,19 @@ fi
 # the blocking single-slot path and its signal handling, and multiple slots retry.
 # A waiting job leaves a marker beside the lock, so a remote job offered to this
 # machine (bin/fm-heavy-remote-runner.py) yields to it.
-if [ -z "$slot" ]; then
+if [ -z "$slot" ] && [ -z "$remote_only" ]; then
   { [ -d "$lock.waiting" ] || mkdir "$lock.waiting" 2>/dev/null; } && printf '%s\n' "$task" > "$lock.waiting/$$"
 fi
 while [ -z "$slot" ]; do
+  if [ -n "$remote_only" ] && [ "$SECONDS" -ge "$queue_deadline" ]; then
+    echo "fm-heavy.sh: remote admission timed out waiting for $rhost ($fallback)" >&2
+    host=$rhost
+    printf 'command_not_started=true\noutcome=queue-timeout\n' >> "$sample"
+    finish 76
+  fi
   case "$remote:$fallback" in
     1:destination-busy|1:unreachable|1:unknown-job-running)
-      try_local && break
+      if [ -z "$remote_only" ]; then try_local && break; fi
       [ "$SECONDS" -lt "$remote_recheck" ] || try_remote "$@"
       interruptible sleep 2
       ;;

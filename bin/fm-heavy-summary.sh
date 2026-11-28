@@ -26,7 +26,8 @@
 # without changing the ledger. Reconciliation excludes jobs confirmed absent,
 # preparation failures before command start, and verified cancellations with a
 # null command_started_at at a pre-command preparation step; these never count
-# as executions or unknown jobs. Rejected or otherwise unresolved results remain
+# as executions or unknown jobs. A rejected receipt with command_verified true
+# resolves like other verified results; other rejected or unresolved results remain
 # unknown. The unknown column counts unresolved jobs, using requested_at for the
 # period when command start is unknown. It counts invocations, not test cases or
 # equivalent environments; the wrapper header owns identity coverage limitations.
@@ -80,7 +81,8 @@ if [ -n "$executions" ]; then
           | if .job != null and .execution_id == .job and .candidate != null
               and $receipt.candidate == .candidate then
               if $receipt.outcome == "absent" then .entry_kind = "not-started"
-              elif ($receipt.outcome | IN("pass", "failed", "timeout", "cancelled", "prepare-failed"))
+              elif (($receipt.outcome | IN("pass", "failed", "timeout", "cancelled", "prepare-failed"))
+                  or ($receipt.outcome == "rejected" and $receipt.command_verified == true))
                 and $result.id == .job and $result.sha == .candidate
                 and $result.command_sha256 == .command_sha256 then
                 if ($result.command_started_at | type) == "number" and .source_sha256 != null then

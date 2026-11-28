@@ -806,7 +806,7 @@ The [heavy-command configuration](configuration.md#heavy-commands-and-concurrenc
 Resolve aliases such as `lts/*` to a numeric project version before approval; the runner does not resolve moving aliases or install runtimes, and pnpm's fetch of its own pin is the only install of a runtime a job can trigger.
 These are operator actions; the doctor never performs them automatically.
 
-After the runtimes are installed, add only project-approved portable commands to the root home's private `config/heavy-remote`, and run each approved command once with `bin/fm-heavy.sh --remote --class <class> --project <project> -- <command>` from the repository root.
+After the runtimes are installed, add only project-approved portable commands (or exact [`native` command approvals](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) for macOS-only work) to the root home's private `config/heavy-remote`, and run each approved command once with `bin/fm-heavy.sh --remote --class <class> --project <project> -- <command>` from the repository root.
 Candidate selection and dependency caching follow the [heavy-command configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote).
 Before adding `offload`, confirm the job's `state/heavy-jobs.jsonl` record names the configured remote host, has outcome `pass` and no fallback, and inspect its collected result and log.
 A successful local fallback does not verify remote readiness; use the [preparation fallback guidance](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) to diagnose it, then repeat the approved remote command after correcting the host.
@@ -815,10 +815,10 @@ No project repository, coding-agent placement, local slot limit or memory cap ch
 
 ### Linux container jobs and the shared Mac queue
 
-Jobs run directly on macOS can fail for macOS reasons alone, such as missing Linux system tools, BSD `stat` or different tool versions, so a Mac destination should run sent jobs in a Linux image.
+Jobs run directly on macOS can fail for macOS reasons alone, such as missing Linux system tools, BSD `stat` or different tool versions, so a Mac destination should run portable sent jobs in a Linux image.
 Add `image <ref>` to `config/heavy-remote` and build that image on the Mac's existing container engine without stopping, restarting or reconfiguring it; it needs `python3`, `git`, `ca-certificates` and the system tools the projects' tests use.
 Tests that need a database, Redis or a search engine declare `service` lines at the versions the project's CI pins and name them on the project's approval, so each sent job gets its own throwaway copies; browser tests name an image with the project's pinned browsers through `image=` (see `config/heavy-remote` in [configuration](configuration.md)).
 For Node projects, install Linux runtimes for the image's architecture under `~/.fm-heavy-remote/linux/runtimes/<tool>/<version>`, with the same layout and selection as the macOS runtimes above.
-The Mac home's own workers keep running their jobs on macOS through its `bin/fm-heavy.sh`; the [heavy-command configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) owns shared capacity and native-job priority.
+The Mac home's own workers keep running their jobs on macOS through its `bin/fm-heavy.sh`; the [heavy-command configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) owns shared capacity and host-job priority.
 To enable that, update the Mac home to a Firstmate version with this support, provide `bash` and the [wrapper prerequisites](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) on its workers' PATH, and create `config/heavy-commands` in the Mac's root home so its worker instructions point at the wrapper.
 Check that `docker version` works over plain non-interactive SSH, then repeat the remote-readiness checks above for one approved container job while the destination is idle, and confirm that `~/.fm-heavy-remote` keeps only `linux/`, `runtimes/` and `cache/` afterwards.

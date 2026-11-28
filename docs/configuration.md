@@ -1241,7 +1241,9 @@ An approval is `command <project> -- <words...>` for one command, `project <proj
 A project approval never covers a `no-mistakes` drive call, which needs this machine's gate.
 Blank lines and lines starting with `#` are ignored; duplicate settings, duplicate approvals, unknown keys, invalid values or an unreadable file refuse a job that would offload (`--remote`, or an approved command with `offload`) with an error naming the file and problem, while every other heavy job prints one warning and runs locally under the local slot.
 An approval covers the project named by the caller's `--project`, which also accepts clone or current-repository paths as described by [`fm-heavy.sh --help`](../bin/fm-heavy.sh); a job with no project never leaves this machine.
-Command approval words are separated by whitespace and must match the caller's argument vector exactly; shell quoting and expansion are not interpreted.
+Command approval words are separated by whitespace and must match the caller's argument vector exactly, including task-specific arguments.
+Shell quoting and expansion are not interpreted.
+Exact command approvals take precedence over a named project approval, followed by a wildcard project approval.
 For example:
 
 ```text
@@ -1261,17 +1263,17 @@ When the root home's `config/heavy-remote` configures a host, Codex ship and sco
 Workers launched by local secondmates use that same root configuration for the consent's host and approvals, while the authorized command retains the invoking `FM_HOME`; a child-only configuration grants no consent.
 [`bin/fm-spawn.sh`](../bin/fm-spawn.sh)'s `codex_developer_flag` owns the exact command scope and exclusions: consent is limited to the unmodified `fm-heavy.sh` entry point enforcing the existing approvals, with no policy or configuration overrides, and does not authorize other source-transfer routes.
 It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer enabled; [runtime verification](verification/runtime-backends.md#codex-remote-source-authorization) records the consent checks and their limits.
-Approved classes are test and e2e; build and image stay local, because only the result and log come back from the destination.
+Container approvals cover test and e2e; build is also eligible with a matching native command approval and explicit `--remote`, while container builds and image jobs stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
-Without `offload`, remote execution still requires `--remote`.
+Without `offload`, container execution on the destination still requires `--remote`.
 The destination's capacity is independent of local capacity; `host-slots 2` permits two concurrent jobs including its own heavy jobs, while omission retains one job at a time.
-Native jobs keep using the original lock unchanged; the [runner's header](../bin/fm-heavy-remote-runner.py) owns additional slot admission and native-waiter priority.
+The destination's own heavy commands keep using the original lock unchanged; the [runner's header](../bin/fm-heavy-remote-runner.py) owns additional slot admission and host-waiter priority.
 No running job is stopped for another.
 Set the count only after checking that concurrent job memory caps, including each job's services, fit the destination's existing memory and container VM allocation.
-An approved job it cannot take yet, because it is busy, unreachable or still running an unknown job, waits for a local slot while it keeps checking, and moves to whichever frees first, so queued work drains to the destination.
+An approved container job that it cannot take yet, because it is busy, unreachable or still running an unknown job, waits for a local slot while it keeps checking, and moves to whichever frees first, so queued work drains to the destination.
 A busy destination is checked every two seconds and the host itself every 30 seconds.
-When snapshot creation fails, preparation cannot transfer or check out the candidate, or the command is not run from a repository root, the command joins the normal local queue instead.
+For a container job, when snapshot creation fails, preparation cannot transfer or check out the candidate, or the command is not run from a repository root, the command joins the normal local queue instead.
 A job that ends up running locally records its last reason in `fallback`.
 A lost connection never leads to a second run of a job that may still be running: the job is reconciled against its record on the destination first, and a job that cannot be reached is recorded as unknown with its scratch kept.
 A finished job whose result cannot be fetched after the same reconnect attempts is recorded the same way, with the result left on the destination for the next request to collect.
@@ -1284,13 +1286,32 @@ With `image <ref>`, each job runs inside that Linux container image through the 
 The repository supplies [`bin/fm-heavy-linux.Dockerfile`](../bin/fm-heavy-linux.Dockerfile) for `fm-heavy-linux:2`, including native build tools; its header owns the owner-approved, slot-locked build command.
 The container soft/hard open-file limits are fixed at `nofile=65536:65536`; the [`bin/fm-heavy-remote-runner.py`](../bin/fm-heavy-remote-runner.py) header owns the container mechanics.
 An approval may carry `image=<ref>` for its own image, such as a browser image for e2e, `service=<name>` for each throwaway service its jobs need, and `env=KEY=VALUE` for the job environment; the most specific matching approval supplies them.
+A command approval may instead carry `native` to run directly on the macOS destination through the same supervised execute step, even when a global `image` line exists.
+Native approvals refuse `image=` and `service=` options and refuse a non-macOS destination; project-wide native approvals are not supported.
+Native commands skip automatic Node runtime and dependency preparation, share host slots and command timeouts with container jobs, and must manage only their own simulators.
+For test, e2e and build commands, a matching native approval requires explicit `--remote`; without it the invocation refuses before execution, including when `offload` is configured.
+For example, these approvals permit only the exact native commands shown:
+
+```text
+command truck-pos native -- sh apps/register-native/tools/simulator-shots.sh --task ipad-task --feature checkout --out pictures
+command truck-pos native -- swift test
+command truck-pos native -- xcodebuild -sdk iphonesimulator -scheme Register build
+```
+
+For a matching native approval, use `--output-dir <relative-job-directory> --output-to <absolute-local-directory>` with `--remote --task <id>` to bring pictures or other regular output files back into a new directory under the invoking home's `data/<id>/`.
+The [entry point's help](../bin/fm-heavy.sh) owns output path requirements and the fixed file and size caps; the [runner's header](../bin/fm-heavy-remote-runner.py) owns archive verification and extraction.
+The job result records output counts, bytes, archive checksum and any packaging error.
+Missing or invalid output rejects a command that passed.
+Failed or timed-out commands retain their own outcome and exit code and return no output.
+Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
+The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.
 Inside the image, Node runtimes come from `~/.fm-heavy-remote/linux/runtimes` on the destination instead of its own runtimes, and dependency caches, Playwright browsers, the pnpm store and the npm cache from `~/.fm-heavy-remote/linux/cache`.
-For Node projects, each job runs on the versions of node and the lockfile's pnpm/npm that its own project pins in `package.json` engines, `packageManager` and `.nvmrc`, chosen from those installed on the destination, except that a reachable pnpm may fetch its own pinned version; the runner then installs locked dependencies from the transferred candidate.
+For Node projects, each job without a `native` approval runs on the versions of node and the lockfile's pnpm/npm that its own project pins in `package.json` engines, `packageManager` and `.nvmrc`, chosen from those installed on the destination, except that a reachable pnpm may fetch its own pinned version; the runner then installs locked dependencies from the transferred candidate.
 Stable numeric versions, comparison ranges, wildcards, caret, tilde, hyphen ranges and `||` alternatives are supported; unsupported requirements such as `.nvmrc` aliases refuse the job with a clear reason rather than guessing.
 A root `package.json` that declares no dependencies of any kind needs no lockfile: the job still runs on its pinned Node and skips installation.
-A verified preparation failure, including container startup, service readiness, runtime, dependency or browser preparation and a timeout before the project command starts, returns the job to the local queue once remote cleanup succeeds, with the failing preparation step and retained host log in its record.
+A verified preparation failure, including container startup, service readiness, runtime, dependency or browser preparation and a timeout before the project command starts, returns a container job to the local queue once remote cleanup succeeds, with the failing preparation step and retained host log in its record.
 Failures of the project command remain remote job failures, including exit 78; cancellation never retries locally.
 Dependency copies are cached per project under `~/.fm-heavy-remote/cache/`, refreshed when lockfiles, package settings or runtime versions change, and copied into each isolated candidate before execution.
 An e2e command that invokes Playwright directly or through a package script also installs its required browser revisions, using Playwright's account cache; test jobs never install browsers.
