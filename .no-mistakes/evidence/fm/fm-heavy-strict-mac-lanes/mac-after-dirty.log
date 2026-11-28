@@ -1,0 +1,24 @@
+### AFTER, dirty snapshot (modified + untracked)
+host: Linux aarch64  candidate: b436b89470850ca219ac56a16c3169c09781d646
+remote-tracking refs on the Mac job:
+  refs/remotes/origin/main 92ef0504ebfce2d8c398954d46b99d95f574c41c
+diff --git a/public/new.css b/public/new.css
+new file mode 100644
+index 0000000..5a72eb2
+--- /dev/null
++++ b/public/new.css
+@@ -0,0 +1 @@
++untracked
+diff --git a/public/x.css b/public/x.css
+index 70d9b21..79eeefb 100644
+--- a/public/x.css
++++ b/public/x.css
+@@ -1,2 +1,2 @@
+-a{color:red}
+-m{}
++a{color:blue}
++b{}
+CHECK-OK
+exit=0
+{"task":"after-dirty","host":"fm-mac","outcome":"pass","exit":0,"snapshot":true,"fallback":null,"candidate":"b436b89470850ca219ac56a16c3169c09781d646","run_s":3}
+source index, refs and status unchanged

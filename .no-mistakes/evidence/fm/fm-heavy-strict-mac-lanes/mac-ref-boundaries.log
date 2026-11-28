@@ -1,0 +1,36 @@
+### origin/HEAD points outside refs/remotes/origin/* : stays remote, no comparison ref exported, base diff fails honestly
+host: Linux aarch64  candidate: 06d932e3bd816db0ab31618156640ecd174bf893
+remote-tracking refs on the Mac job:
+fatal: bad revision 'origin/main'
+exit=1
+{"task":"odd-head-mac","host":"fm-mac","outcome":"failed","exit":1,"fallback":null}
+
+### origin/HEAD names origin/trunk: only trunk is exported
+host: Linux aarch64  candidate: d3c92b752780d701fba15430c1b024bae85ae37a
+remote-tracking refs on the Mac job:
+  refs/remotes/origin/trunk 92ef0504ebfce2d8c398954d46b99d95f574c41c
+diff --git a/public/x.css b/public/x.css
+index 70d9b21..9e4a8bf 100644
+--- a/public/x.css
++++ b/public/x.css
+@@ -1,2 +1 @@
+-a{color:red}
+-m{}
++a{color:blue}
+CHECK-OK
+exit=0
+{"task":"trunk-mac","host":"fm-mac","outcome":"pass","exit":0,"fallback":null}
+
+### origin/HEAD dangling (target ref missing): stays remote, no comparison ref
+host: Linux aarch64  candidate: ce9c54c7a51f26468d158795f232169bda974c20
+remote-tracking refs on the Mac job:
+CHECK-OK
+exit=0
+{"task":"dangling-mac","host":"fm-mac","outcome":"pass","exit":0,"fallback":null}
+
+### no origin refs at all, command needing no base
+host: Linux aarch64  candidate: b045f407998afc4c41a407cc81c6fdd3507f4543
+remote-tracking refs on the Mac job:
+CHECK-OK
+exit=0
+{"task":"no-origin-mac","host":"fm-mac","outcome":"pass","exit":0,"fallback":null}

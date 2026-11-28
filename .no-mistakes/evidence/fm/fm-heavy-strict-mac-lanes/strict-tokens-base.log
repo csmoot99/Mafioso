@@ -1,0 +1,27 @@
+### base transport, real combined-strict main f74d601a02bf6d397796c2cf2ddd8906a9e227d5, command: npm run check:tokens (ssh replaced by a local stand-in; nothing left this PC)
+    throw err;
+    ^
+
+Error: Command failed: git diff --no-ext-diff --no-renames --unified=0 origin/main -- public
+fatal: bad revision 'origin/main'
+
+    at genericNodeError (node:internal/errors:986:15)
+    at wrappedFn (node:internal/errors:540:14)
+    at checkExecSyncError (node:child_process:943:11)
+    at execFileSync (node:child_process:979:15)
+    at git (/tmp/fm-lanes.ivtNzo/fakehost/.fm-heavy-remote/1795888712-222237-18694/work/scripts/staff-token-rules.cjs:73:23)
+    at Object.changedStaffDeclarations (/tmp/fm-lanes.ivtNzo/fakehost/.fm-heavy-remote/1795888712-222237-18694/work/scripts/staff-token-rules.cjs:77:22)
+    at Object.<anonymous> (/tmp/fm-lanes.ivtNzo/fakehost/.fm-heavy-remote/1795888712-222237-18694/work/scripts/check-tokens.cjs:195:56)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32) {
+  status: 128,
+  signal: null,
+  output: [ null, '', "fatal: bad revision 'origin/main'\n" ],
+  pid: 232418,
+  stdout: '',
+  stderr: "fatal: bad revision 'origin/main'\n"
+}
+
+Node.js v24.22.1
+{"task":"strict-base","host":"local-stand-in","outcome":"failed","exit":1,"fallback":null,"candidate":"f74d601a02bf6d397796c2cf2ddd8906a9e227d5"}

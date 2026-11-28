@@ -1,0 +1,6 @@
+### BEFORE (base d4123e8), real fm-mac, image fm-heavy-strict:1
+host: Linux aarch64  candidate: 06d932e3bd816db0ab31618156640ecd174bf893
+remote-tracking refs on the Mac job:
+fatal: bad revision 'origin/main'
+exit=1
+{"task":"before","host":"fm-mac","outcome":"failed","exit":1,"snapshot":false,"fallback":null,"candidate":"06d932e3bd816db0ab31618156640ecd174bf893","run_s":3}

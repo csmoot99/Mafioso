@@ -1,0 +1,15 @@
+### AFTER (target 894004f), clean detached candidate
+host: Linux aarch64  candidate: 06d932e3bd816db0ab31618156640ecd174bf893
+remote-tracking refs on the Mac job:
+  refs/remotes/origin/main 92ef0504ebfce2d8c398954d46b99d95f574c41c
+diff --git a/public/x.css b/public/x.css
+index 70d9b21..9e4a8bf 100644
+--- a/public/x.css
++++ b/public/x.css
+@@ -1,2 +1 @@
+-a{color:red}
+-m{}
++a{color:blue}
+CHECK-OK
+exit=0
+{"task":"after-clean","host":"fm-mac","outcome":"pass","exit":0,"snapshot":false,"fallback":null,"candidate":"06d932e3bd816db0ab31618156640ecd174bf893","run_s":3}

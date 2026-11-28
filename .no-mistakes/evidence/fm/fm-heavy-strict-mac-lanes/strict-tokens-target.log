@@ -1,0 +1,22 @@
+### target transport, real combined-strict main f74d601a02bf6d397796c2cf2ddd8906a9e227d5, command: npm run check:tokens (ssh replaced by a local stand-in; nothing left this PC)
+
+> ops-app@1.0.0 check:tokens
+> node scripts/check-tokens.cjs --fail
+
+check-tokens: 0 changed staff declaration offender(s)
+check-tokens: 29 offender(s) across 12 file(s)
+
+     27  control-px-height — control height as a px literal — use the --control-h* ladder so density (SPEC §10) can reach it
+      1  raw-z-index — z-index literal — use the --z-* ladder
+      1  bar-control-px — per-element px geometry on a control inside a filter/action bar (addendum v2.1)
+
+  trend: -2 vs baseline (31)
+
+  Allowlisted:
+    public[/]vendor[/] — third-party (Leaflet, fonts) — not ours to restyle
+    public[/]apexcharts.min.js — vendored chart library bundle
+    public[/]admin[/]index-v1.html — frozen legacy admin page; deletion pending the human call (plan Step 9)
+    public[/]tokens.css — GENERATED — this file is where the literals are supposed to live
+    public[/]tokens.js — GENERATED
+    public[/]help[/]help-tokens.css — GENERATED
+{"task":"strict-target","host":"local-stand-in","outcome":"pass","exit":0,"fallback":null,"candidate":"f74d601a02bf6d397796c2cf2ddd8906a9e227d5"}
