@@ -169,34 +169,50 @@ PYCODE
 }
 
 test_remote_comparison_refs() {
-  local mode base candidate out
+  local mode branch base candidate out job
+  job=$(cat <<'JOB'
+base="origin/$(cat default-branch)"
+git rev-parse "$base" && git diff --exit-code "$base" -- comparison && git rev-parse HEAD || exit 1
+refs=$(git bundle list-heads "$(git remote get-url origin)" | awk '$2 ~ /^refs\/remotes\// {print $2}')
+test "$refs" = "refs/remotes/$base"
+JOB
+)
   for mode in clean dirty; do
-    setup "comparison-$mode" 'git rev-parse origin/main && git diff --exit-code origin/main -- comparison && git rev-parse HEAD'
-    # The comparison commit is outside the candidate's ancestry, so exporting
-    # HEAD's history alone cannot supply either this ref or its objects.
-    git -C "$REPO" checkout -qb comparison
-    echo baseline > "$REPO/comparison"
-    git -C "$REPO" add comparison
-    git -C "$REPO" commit -qm baseline
-    base=$(git -C "$REPO" rev-parse HEAD)
-    git -C "$REPO" update-ref refs/remotes/origin/main "$base"
-    git -C "$REPO" checkout -q --detach "$SHA"
-    echo baseline > "$REPO/comparison"
-    git -C "$REPO" add comparison
-    git -C "$REPO" commit -qm candidate
-    SHA=$(git -C "$REPO" rev-parse HEAD)
-    [ "$mode" = clean ] || echo snapshot > "$REPO/untracked"
-    source_fingerprint > "$CASE/before"
-    out=$(heavy --remote 2>&1) || fail "comparison refs ($mode): $out"
-    expect_record '.host == "fake-mac" and .outcome == "pass"' "comparison job ran remotely"
-    assert_contains "$out" "$base" "the actual remote comparison commit is preserved"
-    candidate=$(last_record | jq -r .candidate)
-    assert_contains "$out" "$candidate" "the exact candidate still runs"
-    source_fingerprint > "$CASE/after"
-    cmp "$CASE/before" "$CASE/after" || fail "comparison export changed source state"
-    expect_host_clean "comparison scratch removed"
+    for branch in main trunk; do
+      setup "comparison-$mode-$branch" "$job"
+      # The comparison commit is outside the candidate's ancestry, so exporting
+      # HEAD's history alone cannot supply either this ref or its objects.
+      git -C "$REPO" checkout -qb comparison
+      echo baseline > "$REPO/comparison"
+      git -C "$REPO" add comparison
+      git -C "$REPO" commit -qm baseline
+      base=$(git -C "$REPO" rev-parse HEAD)
+      git -C "$REPO" update-ref "refs/remotes/origin/$branch" "$base"
+      git -C "$REPO" update-ref refs/remotes/origin/feature "$base"
+      git -C "$REPO" update-ref refs/remotes/other/main "$base"
+      if [ "$branch" = trunk ]; then
+        git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+        git -C "$REPO" update-ref refs/remotes/origin/main "$SHA"
+      fi
+      git -C "$REPO" checkout -q --detach "$SHA"
+      echo baseline > "$REPO/comparison"
+      echo "$branch" > "$REPO/default-branch"
+      git -C "$REPO" add comparison default-branch
+      git -C "$REPO" commit -qm candidate
+      SHA=$(git -C "$REPO" rev-parse HEAD)
+      [ "$mode" = clean ] || echo snapshot > "$REPO/untracked"
+      source_fingerprint > "$CASE/before"
+      out=$(heavy --remote 2>&1) || fail "comparison refs ($mode/$branch): $out"
+      expect_record '.host == "fake-mac" and .outcome == "pass"' "comparison job ran remotely"
+      assert_contains "$out" "$base" "the actual default-branch comparison commit is preserved"
+      candidate=$(last_record | jq -r .candidate)
+      assert_contains "$out" "$candidate" "the exact candidate still runs"
+      source_fingerprint > "$CASE/after"
+      cmp "$CASE/before" "$CASE/after" || fail "comparison export changed source state"
+      expect_host_clean "comparison scratch removed"
+    done
   done
-  pass "fm-heavy --remote: real comparison refs and divergent history survive clean and dirty exports"
+  pass "fm-heavy --remote: only origin's default comparison ref and its history survive clean and dirty exports"
 }
 
 test_dirty_snapshot() {

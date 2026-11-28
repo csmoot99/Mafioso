@@ -13,8 +13,10 @@
 # commit with HEAD as parent, including tracked changes and non-ignored untracked
 # files as git add -A would, without changing the real index or working tree.
 # snapshot=true in the sample identifies that candidate. The job:
-#   1. exports the candidate and remote-tracking refs as a git bundle (history
-#      included for suites that clone or compare against origin/main) and ships it, a manifest and bin/fm-heavy-remote-runner.py
+#   1. exports the candidate and origin's default-branch comparison ref as a git
+#      bundle with their history. Resolve origin/HEAD, falling back to origin/main
+#      when absent; omit the comparison ref if it does not exist locally.
+#      Ships the bundle, a manifest and bin/fm-heavy-remote-runner.py
 #      in one ssh stream; the runner verifies both digests, checks out and
 #      verifies the exact sha, and launches the command detached in its own
 #      process group under ~/.fm-heavy-remote/<job> on the host;
@@ -293,7 +295,15 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || fallback not-a-git-repositor
 [ "$(pwd -P)" = "$(cd "$top" && pwd -P)" ] || fallback not-repository-root
 sha=$(git rev-parse HEAD) || fallback not-a-git-repository
 emit source_head "$sha"
-bundle_revs=(HEAD --remotes)
+bundle_revs=(HEAD)
+comparison_ref=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || comparison_ref=refs/remotes/origin/main
+case "$comparison_ref" in
+  refs/remotes/origin/*)
+    if git rev-parse --verify "$comparison_ref^{commit}" >/dev/null 2>&1; then
+      bundle_revs+=("$comparison_ref")
+    fi ;;
+  *) fallback invalid-comparison-ref ;;
+esac
 status=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all 2>/dev/null) || fallback snapshot-failed
 emit source_dirty false
 if [ -n "$status" ]; then
@@ -328,8 +338,8 @@ emit candidate "$sha"
 prepare_began=$(date +%s)
 emit wait_until "$prepare_began"
 cmd_sha=$(printf '%s\0' "$@" | sha256sum | cut -d' ' -f1)
-# HEAD gives clone an advertised ref; the extra revision includes the snapshot
-# objects in its pack without creating any ref for that unreferenced commit.
+# HEAD and the selected comparison ref are advertised. An extra snapshot
+# revision includes its objects without creating a ref for that commit.
 git bundle create "$stage/src.bundle" "${bundle_revs[@]}" >/dev/null 2>&1 || fallback bundle-failed
 bundle_sha=$(sha256sum "$stage/src.bundle" | cut -d' ' -f1)
 argv=$(printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]') || fallback manifest-failed

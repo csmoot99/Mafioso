@@ -1254,7 +1254,8 @@ timeout 900
 offload
 ```
 
-The destination receives private source for the selected candidate and its reachable history as a Git bundle, plus the job manifest and runner; other refs such as `origin/main` are not exported, so `fm-test-run.sh --changed`, which needs a base ref, always fails there.
+The destination receives private source for the selected candidate and its reachable history as a Git bundle, plus the job manifest and runner; the bundle also includes the remote-tracking default-branch ref selected by `origin/HEAD` (falling back to `origin/main` when absent) and its history, if that ref exists locally, so checks can compare against that base under its original name.
+No other remote-tracking refs are exported.
 Uncommitted work is eligible through the snapshot mechanism; [`bin/fm-heavy-remote.sh`](../bin/fm-heavy-remote.sh)'s header owns candidate selection, file inclusion and source-state preservation.
 When the root home's `config/heavy-remote` configures a host, Codex ship and scout launches carry operator consent for this approved payload in their launch-time developer instructions.
 Workers launched by local secondmates use that same root configuration for the consent's host and approvals, while the authorized command retains the invoking `FM_HOME`; a child-only configuration grants no consent.
