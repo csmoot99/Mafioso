@@ -250,20 +250,9 @@ result_problem() {  # status 0 only when the collected result holds every check;
 result_outcome() {
   jq -r 'if .outcome == "exited" then (if .exit_code == 0 then "pass" else "failed" end) else .outcome end' "$jdir/result.json"
 }
-return_output() {
-  local rc
-  collect_output
-  rc=$?
-  [ "$rc" -ne 0 ] && [ "$rc" -ne 255 ] || return "$rc"
-  # Preserve the command's failure independently of an output collection error.
-  jq '.output.return_error = "output return failed"' "$jdir/result.json" > "$jdir/result.json.tmp" \
-    && mv "$jdir/result.json.tmp" "$jdir/result.json" || return 1
-  [ "$(result_outcome)" = pass ] || return 0
-  return 1
-}
 collect_output() {
   local n=0 rc
-  [ -n "$output_dir" ] || return 0
+  [ -n "$output_dir" ] && [ "$(result_outcome)" = pass ] || return 0
   jq -e --arg dir "$output_dir" '.output.directory == $dir and .output.error == null
     and (.artifacts["output.tar"] | type) == "object"' "$jdir/result.json" >/dev/null \
     || { echo "output return failed: $(jq -r '.output.error // "missing output record"' "$jdir/result.json")" >&2; return 1; }
@@ -348,7 +337,7 @@ reconcile_locked_job() {
       command_verified=false
       if [ "$rc" -eq 0 ] && result_problem >/dev/null; then
         command_verified=true
-        return_output >/dev/null
+        collect_output >/dev/null
         rc=$?
         [ "$rc" -ne 255 ] || { blocked=unreachable; return 1; }
         if [ "$rc" -eq 0 ]; then outcome=$(result_outcome); fi
@@ -549,7 +538,7 @@ elif jq -e '.outcome == "cancelled" and has("command_started_at") and .command_s
   emit command_not_started true
 fi
 emit cpu "$(jq -r '.cpu_usec' "$jdir/result.json")"
-return_output
+collect_output
 crc=$?
 if [ "$crc" -eq 255 ]; then
   emit collect_s "$(($(date +%s) - collect_began))"

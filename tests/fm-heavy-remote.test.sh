@@ -2204,42 +2204,92 @@ test_remote_only_queue_timeout() {
   pass "fm-heavy: remote-only admission timeout is bounded and distinguishable from rejection or command timeout"
 }
 
-test_output_error_preserves_command_failure() {
+test_failed_commands_return_no_output() {
   local scenario body code outcome result job
   for scenario in failed timeout invalid; do
     case "$scenario" in
-      failed) body='exit 9'; code=9; outcome=failed ;;
-      timeout) body='sleep 30'; code=124; outcome=timeout ;;
+      failed) body='mkdir pictures; echo failed > pictures/error.png; exit 9'; code=9; outcome=failed ;;
+      timeout) body='mkdir pictures; echo timeout > pictures/error.png; sleep 30'; code=124; outcome=timeout ;;
       invalid) body='mkdir pictures; ln -s /etc/passwd pictures/link; exit 9'; code=9; outcome=failed ;;
     esac
     setup "output-error-$scenario" "$body" 1
     native_approval
     heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
-    expect_code "$code" "$?" "output error preserves the command's $scenario result"
-    expect_record ".outcome == \"$outcome\" and .exit == $code and .entry_kind == \"execution\" and .command_exit != null" "output error never masks command evidence"
+    expect_code "$code" "$?" "failed command keeps its $scenario result"
+    expect_record ".outcome == \"$outcome\" and .exit == $code and .entry_kind == \"execution\" and .command_exit != null" "failure retains command evidence"
     result=$HOME_FM/state/heavy-remote/$(last_record | jq -r .job)/result.json
-    jq -e '.exit_code != 0 and (.output.error | type) == "string" and (.output.return_error | type) == "string"' "$result" >/dev/null \
-      || fail "command result records output error beside failure"
-    assert_absent "$HOME_FM/data/t/result" "unsafe or absent failed output is never extracted"
+    jq -e '.output == null and .artifacts["output.tar"] == null' "$result" >/dev/null || fail "failed command never packs output"
+    assert_absent "$HOME_FM/data/t/result" "failed command returns no pictures"
 
     setup "output-reconcile-error-$scenario" "$body" 1
     native_approval
     rule gone drop 'runner.py (wait|status)' -1
     heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
-    expect_code 75 "$?" "lost failed-output job remains unknown until collection"
+    expect_code 75 "$?" "lost failed job remains unknown until collection"
     job=$(last_record | jq -r .job)
     HOME="$REMOTE_HOME" python3 "$RUNNER" wait "$REMOTE_HOME/.fm-heavy-remote/$job" 20 >/dev/null
     rm "$CTL/rules/gone"
     new_candidate 'echo next'
-    heavy --remote > "$CASE/out" 2>&1 || fail "new job after failed-output reconciliation: $(cat "$CASE/out")"
+    heavy --remote > "$CASE/out" 2>&1 || fail "new job after failure reconciliation: $(cat "$CASE/out")"
     result=$HOME_FM/state/heavy-remote/$job
-    jq -e --arg outcome "$outcome" '.outcome == $outcome' "$result/reconciled.json" >/dev/null \
-      || fail "reconciliation preserves the command's $scenario outcome"
-    jq -e '.exit_code != 0 and (.output.error | type) == "string" and (.output.return_error | type) == "string"' "$result/result.json" >/dev/null \
-      || fail "reconciliation preserves command and output error"
-    assert_absent "$HOME_FM/data/t/result" "reconciliation never extracts unsafe or absent failed output"
+    jq -e --arg outcome "$outcome" '.outcome == $outcome' "$result/reconciled.json" >/dev/null || fail "reconciliation retains $scenario outcome"
+    jq -e '.output == null and .artifacts["output.tar"] == null' "$result/result.json" >/dev/null || fail "reconciled failure never packs output"
+    assert_absent "$HOME_FM/data/t/result" "reconciled failure returns no pictures"
   done
-  pass "fm-heavy: missing or invalid output preserves failure/timeout and command evidence, directly and after reconciliation"
+  pass "fm-heavy: failed and timed-out commands retain their results and return no output, directly and after reconciliation"
+}
+
+# A real file-size limit interrupts extraction after data has already been written.
+test_output_extraction_recovery() {
+  setup output-extraction true
+  mkdir -p "$HOME_FM/data/t"
+  python3 - "$CASE" <<'PYARCHIVE'
+import hashlib, io, json, sys, tarfile
+from pathlib import Path
+root = Path(sys.argv[1])
+with tarfile.open(root / "output.tar", "w") as archive:
+    data = b"picture" * 10000
+    member = tarfile.TarInfo("nested/receipt.png")
+    member.size = len(data)
+    archive.addfile(member, io.BytesIO(data))
+path = root / "output.tar"
+(root / "result.json").write_text(json.dumps({"artifacts": {"output.tar": {"bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}}}))
+PYARCHIVE
+  (ulimit -f 8; python3 "$RUNNER" receive-output "$CASE/output.tar" "$HOME_FM/data/t/result" "$HOME_FM/data/t" "$CASE/result.json") > "$CASE/out" 2>&1
+  expect_code 10 "$?" "partial extraction refuses"
+  assert_absent "$HOME_FM/data/t/result" "partial extraction leaves no final directory"
+  [ -z "$(find "$HOME_FM/data/t" -mindepth 1 -print -quit)" ] || fail "failed extraction cleans staging files"
+  python3 "$RUNNER" receive-output "$CASE/output.tar" "$HOME_FM/data/t/result" "$HOME_FM/data/t" "$CASE/result.json" || fail "retry returns full pictures"
+  [ "$(wc -c < "$HOME_FM/data/t/result/nested/receipt.png")" -eq 70000 ] || fail "retry preserves complete pictures"
+  # A target appearing after preflight must survive publication untouched.
+  local kind
+  for kind in directory file symlink; do
+    python3 - "$RUNNER" "$CASE/output.tar" "$HOME_FM/data/t/$kind" "$HOME_FM/data/t" "$CASE/result.json" "$kind" "$CASE" <<'PYCOLLISION' > "$CASE/collision" 2>&1
+import os, runpy, shutil, sys
+runner, archive, destination, root, result, kind, case = sys.argv[1:]
+copy = shutil.copyfileobj
+def create_target(source, target):
+    copy(source, target)
+    if kind == "directory":
+        os.mkdir(destination)
+    elif kind == "file":
+        with open(destination, "w") as handle:
+            handle.write("untouched")
+    else:
+        os.symlink(case, destination)
+shutil.copyfileobj = create_target
+sys.argv = [runner, "receive-output", archive, destination, root, result]
+runpy.run_path(runner, run_name="__main__")
+PYCOLLISION
+    expect_code 10 "$?" "publication refuses new $kind target"
+    case "$kind" in
+      directory) [ -d "$HOME_FM/data/t/$kind" ] && [ -z "$(ls -A "$HOME_FM/data/t/$kind")" ] || fail "existing directory remains empty" ;;
+      file) [ "$(cat "$HOME_FM/data/t/$kind")" = untouched ] || fail "existing file remains untouched" ;;
+      symlink) [ "$(readlink "$HOME_FM/data/t/$kind")" = "$CASE" ] || fail "existing symlink remains untouched" ;;
+    esac
+    [ -z "$(find "$HOME_FM/data/t" -name '.fm-heavy-output-*' -print -quit)" ] || fail "publication refusal cleans staging"
+  done
+  pass "fm-heavy: extraction retries completely, cleans partial files and never replaces a destination that appears during extraction"
 }
 
 test_output_return() {
@@ -2254,10 +2304,6 @@ test_output_return() {
   jq -e '.output == {directory: "pictures", files: 2, bytes: 12, error: null}
     and .artifacts["output.tar"].bytes <= 536870912 and (.artifacts["output.tar"].sha256 | length) == 64' "$result" >/dev/null || fail "output result record"
   expect_host_clean "returned output scratch removed"
-  new_candidate 'mkdir pictures; echo failed-picture > pictures/error.png; exit 9'
-  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/failed" > "$CASE/out" 2>&1
-  expect_code 9 "$?" "command failure remains failed after returning output"
-  assert_grep failed-picture "$HOME_FM/data/t/failed/error.png" "failure output comes back"
   new_candidate 'mkdir pictures; python3 -c "from pathlib import Path; p=Path(\"pictures\")/(\"d\"*180)/(\"e\"*180); p.mkdir(parents=True); (p/(\"n\"*140+\".png\")).write_text(\"long-picture\")"'
   heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/long" > "$CASE/out" 2>&1 || fail "long output names: $(cat "$CASE/out")"
   if ! python3 - "$HOME_FM/data/t/long" <<'PYLONG'
@@ -2269,7 +2315,7 @@ PYLONG
   new_candidate 'mkdir pictures; python3 -c "open(\"pictures/large.png\", \"wb\").truncate(70 * 1024 * 1024)"'
   heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/large" > "$CASE/out" 2>&1 || fail "pictures above the old cap return: $(cat "$CASE/out")"
   [ "$(wc -c < "$HOME_FM/data/t/large/large.png")" -eq 73400320 ] || fail "large picture retained completely"
-  pass "fm-heavy: nested regular pictures return into task data, are recorded, and return after command failure too"
+  pass "fm-heavy: nested regular pictures and large pictures return into task data and are recorded"
 }
 
 test_output_requires_native() {
@@ -2425,7 +2471,8 @@ test_output_rejection_keeps_execution_evidence
 test_native_requires_remote
 test_remote_only_queue
 test_remote_only_queue_timeout
-test_output_error_preserves_command_failure
+test_failed_commands_return_no_output
+test_output_extraction_recovery
 test_output_return
 test_output_requires_native
 test_output_destination_after_reconcile

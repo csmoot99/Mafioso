@@ -32,15 +32,16 @@ An explicit native manifest requires macOS, refuses images/services, and uses
 execute without Node preparation. Host slots, supervision and timeout are shared
 with container jobs. Native commands must manage only their own simulators.
 An optional output_dir is relative to work, with no empty, dot or parent parts.
-After execution and group cleanup, regular files only are packed as output.tar;
+After successful execution and group cleanup, regular files only are packed as output.tar;
 symlinks on any directory or file path and special files are refused. Both the
 archive and file contents are capped at 512 MiB, with at most 4096 files. Result
 output records directory, files, bytes and error; artifacts records archive size
 and SHA-256. Client receive-output checks those before extracting, rejects links,
 duplicate paths and traversal, and creates a new directory inside the task data
-root without following symlinks or overwriting existing files. The client records
-collection failures as output.return_error; those reject a passing command but
-preserve a command's own failure or timeout.
+root without following symlinks or overwriting existing files. Extraction uses a
+private sibling directory and publishes with an exclusive atomic rename, so a
+failed extraction leaves the final destination available for recovery. Failed or
+timed-out commands produce no output archive; collection errors reject a passing command.
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional
@@ -115,6 +116,7 @@ group are recorded with their start times in owner.json, and a pid whose start
 time differs is left alone.
 """
 
+import ctypes
 import fcntl
 import glob
 import hashlib
@@ -221,6 +223,20 @@ def pack_output(jdir, directory):
     return {"directory": directory, "files": count, "bytes": total, "error": None}
 
 
+def publish_output(parent, staging, destination):
+    """Atomically publish a completed directory without replacing any target."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    name, flag = ("renameatx_np", 4) if sys.platform == "darwin" else ("renameat2", 1)
+    rename = getattr(libc, name, None)
+    if rename is None:
+        raise ValueError("output publication requires an exclusive rename operation")
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(staging), parent, os.fsencode(destination), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+
+
 def receive_output(archive, destination, root, result):
     parts = output_destination(destination, root)
     expected = read_json(result)["artifacts"]["output.tar"]
@@ -245,10 +261,13 @@ def receive_output(archive, destination, root, result):
             if any("/".join(parts_of_name[:n]) in names for n in range(1, len(parts_of_name))):
                 raise ValueError("output archive has conflicting file and directory paths")
         parent = open_directory(parts[:-1], create=True)
+        staging = ".fm-heavy-output-" + os.urandom(16).hex()
+        created = False
         try:
-            os.mkdir(parts[-1], 0o700, dir_fd=parent)  # Never overwrite an existing destination.
+            os.mkdir(staging, 0o700, dir_fd=parent)
+            created = True
             for member in members:
-                path = parts + relative_parts(member.name)
+                path = parts[:-1] + [staging] + relative_parts(member.name)
                 fd = open_directory(path[:-1], create=True)
                 try:
                     target = os.open(path[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
@@ -256,8 +275,20 @@ def receive_output(archive, destination, root, result):
                         shutil.copyfileobj(source, handle)
                 finally:
                     os.close(fd)
+            publish_output(parent, staging, parts[-1])
+            created = False
         finally:
-            os.close(parent)
+            try:
+                if created:
+                    for _, dirs, files, fd in os.fwalk(staging, topdown=False, dir_fd=parent):
+                        for name in files:
+                            os.unlink(name, dir_fd=fd)
+                        for name in dirs:
+                            os.rmdir(name, dir_fd=fd)
+                    os.rmdir(staging, dir_fd=parent)
+            finally:
+                os.close(parent)
+
 
 
 def die(code, message):
@@ -873,7 +904,7 @@ def cmd_supervise(jdir, slot, ready):
     artifact = os.path.join(jdir, "run.log")
     artifacts = {"run.log": {"bytes": os.path.getsize(artifact), "sha256": sha256_file(artifact)}}
     output = None
-    if manifest.get("output_dir"):
+    if manifest.get("output_dir") and outcome == "exited" and code == 0:
         try:
             output = pack_output(jdir, manifest["output_dir"])
             archive = os.path.join(jdir, "output.tar")

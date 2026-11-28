@@ -119,8 +119,8 @@
 # Both flags require a native command approval, --remote and --task; symlinks, traversal, existing targets,
 # more than 4096 files or a tar archive over 512 MiB are refused. The verified
 # result records the directory, count, bytes and archive checksum. Output is
-# collected after command failure too; an output error rejects a passing command
-# but preserves a command's failure or timeout with its output error recorded.
+# returned only after command success; output errors reject a passing command.
+# Failed or timed-out commands return their own result without output.
 # Native jobs never fall back to local execution. Busy client
 # lanes, a busy host, earlier running jobs and temporary host unreachability retry
 # in the same queue loop, remotely only. Admission waits at most the configured
