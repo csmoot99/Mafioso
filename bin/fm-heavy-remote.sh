@@ -6,6 +6,7 @@
 # usage: fm-heavy-remote.sh --host <ssh alias> --timeout <seconds> --sample <file>
 #          --state-dir <dir> --project <name> [--class test|e2e] [--image <ref>] [--host-slots <1-64>]
 #          [--service "<name> <image> <port> <memory> [KEY=VALUE...]"]... [--env KEY=VALUE]...
+#          [--native] [--output-dir <relative-dir> --output-to <absolute-dir> --output-root <task-data-dir>]
 #          -- <command> [args...]
 #
 # The command must be a repository-relative portable command run from the
@@ -37,6 +38,12 @@
 # capacity: a job is sent only while a host slot is free and no local job there is
 # waiting for it, and neither kind is ever stopped for the other. With --image the
 # command runs inside that Linux container image on the host (see the runner).
+# --native uses the host execute step on macOS, without an image, services or
+# automatic dependency preparation. Native jobs and output-return jobs refuse
+# local fallback. --output-dir is packed after execution; the client verifies its
+# bounded archive and extracts regular files into a new --output-to directory
+# strictly inside --output-root. The entry point supplies that task data root;
+# callers must use bin/fm-heavy.sh, which owns output argument validation.
 #
 # No project command started: when the host is unreachable or busy, a snapshot cannot be
 # created (snapshot-failed), an earlier job is still running there or the host
@@ -99,11 +106,16 @@ set -o pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 host=; host_slots=1; timeout_s=; sample=; state_dir=; project=; class="test"; image=; services=(); envs=()
+native=; output_dir=; output_to=; output_root=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --project) project=${2:-}; shift 2 || break ;;
     --class) class=${2:-}; shift 2 || break ;;
     --image) image=${2:-}; shift 2 || break ;;
+    --native) native=1; shift ;;
+    --output-dir) output_dir=${2:-}; shift 2 || break ;;
+    --output-to) output_to=${2:-}; shift 2 || break ;;
+    --output-root) output_root=${2:-}; shift 2 || break ;;
     --service) services+=("${2:-}"); shift 2 || break ;;
     --env) envs+=("${2:-}"); shift 2 || break ;;
     --host-slots) host_slots=${2:-}; shift 2 || break ;;
@@ -144,6 +156,11 @@ fallback() {  # <reason>: no project command started; the caller keeps the comma
   rmdir "$jdir" 2>/dev/null
   rm -f "$record"
   [ -z "$sig" ] || finish cancelled $((128 + sig))  # a signalled job never runs, here or locally
+  if [ -n "$native$output_dir" ]; then
+    echo "fm-heavy-remote: remote-only job cannot run on $host ($1)" >&2
+    emit command_not_started true
+    finish rejected 65
+  fi
   emit fallback "$1"
   echo "fm-heavy-remote: not running on $host ($1); staying in the local queue" >&2
   exit 0
@@ -222,6 +239,32 @@ result_problem() {  # status 0 only when the collected result holds every check;
 result_outcome() {
   jq -r 'if .outcome == "exited" then (if .exit_code == 0 then "pass" else "failed" end) else .outcome end' "$jdir/result.json"
 }
+return_output() {
+  local n=0 rc
+  [ -n "$output_dir" ] || return 0
+  jq -e --arg dir "$output_dir" '.output.directory == $dir and .output.error == null
+    and (.artifacts["output.tar"] | type) == "object"' "$jdir/result.json" >/dev/null \
+    || { echo "output return failed: $(jq -r '.output.error // "missing output record"' "$jdir/result.json")" >&2; return 1; }
+  # A previous collection may have succeeded before its cleanup connection failed.
+  if [ -f "$jdir/output-receipt.json" ] && jq -e --arg to "$output_to" \
+      --arg sha "$(jq -r '.artifacts["output.tar"].sha256' "$jdir/result.json")" \
+      '.destination == $to and .sha256 == $sha' "$jdir/output-receipt.json" >/dev/null; then return 0; fi
+  # Bound the transfer even if the host's archive is corrupt or replaced.
+  while :; do
+    bgssh "$stage/output.tar" "head -c 67108865 $rdir/output.tar"
+    rc=$?
+    [ -z "$sig" ] || return 255
+    [ "$rc" -ne 0 ] || break
+    [ "$rc" -eq 255 ] || { echo "output archive unavailable" >&2; return 1; }
+    n=$((n + 1))
+    [ "$n" -lt "$tries" ] || return 255
+    sleep "$pause"
+  done
+  python3 "$SELF_DIR/fm-heavy-remote-runner.py" receive-output "$stage/output.tar" "$output_to" "$output_root" "$jdir/result.json" \
+    || { echo "output archive failed verification or extraction" >&2; return 1; }
+  jq --arg to "$output_to" '{destination: $to, sha256: .artifacts["output.tar"].sha256}' \
+    "$jdir/result.json" > "$jdir/output-receipt.json.tmp" && mv "$jdir/output-receipt.json.tmp" "$jdir/output-receipt.json"
+}
 # Settle one open record. The locals stand in for the new job's while the helpers
 # above work on the earlier one. Status 0: nothing remains, or a live driver owns it;
 # otherwise $blocked is why the new job may not start there.
@@ -241,7 +284,7 @@ reconcile_job() {
   return "$rc"
 }
 reconcile_locked_job() {
-  local record=$1 id rdir runner jdir sha cmd_sha bundle_sha state outcome rc owner owner_start
+  local record=$1 id rdir runner jdir sha cmd_sha bundle_sha state outcome rc owner owner_start output_dir output_to output_root
   [ -e "$record" ] || return 0
   # Another live driver owns collection. Once it exits, ordinary reconciliation
   # applies, including to unknown jobs. Start time protects against PID reuse.
@@ -254,6 +297,9 @@ reconcile_locked_job() {
   sha=$(jq -r .sha "$record" 2>/dev/null)
   cmd_sha=$(jq -r .command_sha256 "$record" 2>/dev/null)
   bundle_sha=$(jq -r .bundle_sha256 "$record" 2>/dev/null)
+  output_dir=$(jq -r '.output_dir // empty' "$record")
+  output_to=$(jq -r '.output_to // empty' "$record")
+  output_root=$(jq -r '.output_root // empty' "$record")
   mkdir -p "$jdir"
   state=$(job_state reconcile)
   if [[ $owner =~ ^[1-9][0-9]*$ ]] && [ -n "$owner_start" ] &&
@@ -277,7 +323,12 @@ reconcile_locked_job() {
       rc=$?
       if [ "$rc" -eq 255 ] || [ -n "$sig" ]; then blocked=unreachable; return 1; fi
       outcome=rejected
-      if [ "$rc" -eq 0 ] && result_problem >/dev/null; then outcome=$(result_outcome); fi
+      if [ "$rc" -eq 0 ] && result_problem >/dev/null; then
+        return_output >/dev/null
+        rc=$?
+        [ "$rc" -ne 255 ] || { blocked=unreachable; return 1; }
+        if [ "$rc" -eq 0 ]; then outcome=$(result_outcome); fi
+      fi
       [ -z "$sig" ] || { blocked=unreachable; return 1; }
       ;;
     lost) collect run.log; outcome=lost ;;
@@ -350,10 +401,12 @@ jenv=$(printf '%s\0' ${envs[@]+"${envs[@]}"} | jq -Rsc "split(\"\\u0000\")[:-1] 
 jq -n --arg id "$id" --arg sha "$sha" --arg cs "$cmd_sha" --arg bs "$bundle_sha" --argjson t "$timeout_s" \
   --argjson slots "$host_slots" --argjson client_pid "$$" --arg client_start "$client_start" \
   --arg project "$project" --arg class "$class" --arg image "$image" --argjson services "$svcs" --argjson env "$jenv" \
-  --argjson argv "$argv" '{host_slots: $slots, client_pid: $client_pid, client_start: $client_start, project: $project, class: $class, image: $image, services: $services, env: $env, id: $id, sha: $sha, command_sha256: $cs, bundle_sha256: $bs, timeout_s: $t, argv: $argv}' \
+  --arg native "$native" --arg output_dir "$output_dir" \
+  --argjson argv "$argv" '{native: ($native != ""), output_dir: $output_dir, host_slots: $slots, client_pid: $client_pid, client_start: $client_start, project: $project, class: $class, image: $image, services: $services, env: $env, id: $id, sha: $sha, command_sha256: $cs, bundle_sha256: $bs, timeout_s: $t, argv: $argv}' \
   > "$stage/manifest.json" || fallback manifest-failed
 cp "$SELF_DIR/fm-heavy-remote-runner.py" "$stage/runner.py"
-if ! cp "$stage/manifest.json" "$record.tmp" || ! mv "$record.tmp" "$record"; then fallback state-unwritable; fi
+if ! jq --arg to "$output_to" --arg root "$output_root" '. + {output_to: $to, output_root: $root}' \
+    "$stage/manifest.json" > "$record.tmp" || ! mv "$record.tmp" "$record"; then fallback state-unwritable; fi
 [ -z "$sig" ] || finish cancelled $((128 + sig))
 
 launched=$(date +%s)  # the job may begin its command before start returns
@@ -381,6 +434,11 @@ if [ "$rc" -ne 0 ]; then
   elif [ "$rc" -eq 13 ]; then  # the job and its services would not fit the host's docker memory
     cleanup_remote
     fallback services-do-not-fit
+  elif [ "$rc" -eq 14 ]; then
+    echo "fm-heavy-remote: native jobs require macOS without an image or services" >&2
+    cleanup_remote
+    emit command_not_started true
+    finish rejected 65
   else  # the runner refused, or mkdir, tar or python failed: nothing was launched
     cleanup_remote
     fallback prepare-failed
@@ -451,6 +509,15 @@ if [ "$state" = lost ] || [ "$state" = absent ]; then
 fi
 [ -n "$collected" ] || reject "result or log missing or incomplete"
 why=$(result_problem) || reject "${why:-the checks did not finish}"
+return_output
+crc=$?
+if [ "$crc" -eq 255 ]; then
+  emit collect_s "$(($(date +%s) - collect_began))"
+  [ -z "$sig" ] || { cleanup_remote; finish cancelled $((128 + sig)); }
+  finish unknown 75
+fi
+[ "$crc" -eq 0 ] || reject "output return failed"
+emit collect_s "$(($(date +%s) - collect_began))"
 if jq -e '(.command_started_at | type) == "number"' "$jdir/result.json" >/dev/null; then
   emit command_started_at "$(jq -r '.command_started_at // empty' "$jdir/result.json")"
   emit command_ended_at "$(jq -r '.command_ended_at // empty' "$jdir/result.json")"

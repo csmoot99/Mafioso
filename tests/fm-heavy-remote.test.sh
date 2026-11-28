@@ -1971,6 +1971,226 @@ test_project_paths() {
   pass "fm-heavy: clone and repository paths use named approvals, options and records without approving other projects"
 }
 
+# Exercise macOS admission portably without changing the runner under test.
+mock_host_platform() {
+  local python
+  python=$(command -v python3)
+  cat > "$FAKEBIN/python3" <<SH
+#!/usr/bin/env bash
+if [ "\$HOME" = "\$FAKE_SSH_HOME" ] && [ "\${2:-}" = start ]; then
+  exec '$python' -c 'import runpy, sys; sys.platform = "$1"; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")' "\$@"
+fi
+exec '$python' "\$@"
+SH
+  chmod +x "$FAKEBIN/python3"
+}
+
+heavy_command() {
+  (cd "$REPO" && PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_FM" FM_HEAVY_LOCK="$LOCK" \
+    FAKE_SSH_CTL="$CTL" FAKE_SSH_HOME="$REMOTE_HOME" RUNNER_SRC="$RUNNER" "$HEAVY" --class test --task t --project p --remote "$@") 3>&- 4>&- 5>&-
+}
+
+test_prefix_approvals() {
+  setup prefixes 'printf "%s\n" "$CHOICE:$*"'
+  printf '%s\n' 'host fake-mac' 'command p prefix env=CHOICE=narrow -- bash t/job.sh --task' \
+    'command p prefix env=CHOICE=broad -- bash' > "$HOME_FM/config/heavy-remote"
+  heavy_command -- bash t/job.sh --task lane --feature receipt > "$CASE/out" 2>&1 || fail "prefix command"
+  assert_grep 'narrow:--task lane --feature receipt' "$CASE/out" "longest prefix supplies options"
+  printf '%s\n' 'command p env=CHOICE=exact -- bash t/job.sh --task lane' >> "$HOME_FM/config/heavy-remote"
+  heavy_command -- bash t/job.sh --task lane > "$CASE/out" 2>&1 || fail "exact with overlapping prefixes"
+  assert_grep 'exact:--task lane' "$CASE/out" "exact beats prefixes"
+  printf '%s\n' 'host fake-mac' 'command p prefix -- bash t/job.sh --task lane' > "$HOME_FM/config/heavy-remote"
+  heavy_command -- bash t/job.sh --task lane-other >/dev/null 2>&1; expect_code 2 "$?" "prefix matches whole argv words"
+  heavy_command -- bash t/job.sh --task >/dev/null 2>&1; expect_code 2 "$?" "shorter argv is unapproved"
+  heavy_command -- bash t/job.sh-extra --task lane >/dev/null 2>&1; expect_code 2 "$?" "script name prefix is not a word match"
+  heavy_command --project other -- bash t/job.sh --task lane >/dev/null 2>&1; expect_code 2 "$?" "prefix stays project-specific"
+  printf '%s\n' 'command p prefix -- bash t/job.sh --task lane' >> "$HOME_FM/config/heavy-remote"
+  heavy_command -- bash t/job.sh --task lane >/dev/null 2>&1; expect_code 2 "$?" "duplicate prefixes refuse"
+  pass "fm-heavy: exact approvals win, longest argv prefix supplies options, and partial words never match"
+}
+
+test_native_jobs() {
+  local bad
+  setup native 'echo "native:$NATIVE_ENV" >> "$HOME/runs"; mkdir pictures; echo native-picture > pictures/receipt.png'
+  mock_host_platform darwin
+  make_fake_docker "$FAKEBIN"
+  # Native Swift/Xcode work in a monorepo must not depend on its Node package.
+  printf 'invalid package' > "$REPO/package.json"
+  printf '%s\n' 'host fake-mac' 'image global-linux:1' 'host-slots 2' \
+    'command p native prefix env=NATIVE_ENV=yes -- bash t/job.sh' > "$HOME_FM/config/heavy-remote"
+  hold_host
+  heavy_command --output-dir pictures --output-to "$HOME_FM/data/t/native-pictures" -- bash t/job.sh --task lane \
+    > "$CASE/out" 2>&1 || fail "native second slot: $(cat "$CASE/out")"
+  release_host
+  [ "$(cat "$REMOTE_HOME/runs")" = native:yes ] || fail "native command and env ran directly"
+  [ ! -s "$CTL/docker.log" ] || fail "native may not invoke docker even with global image"
+  assert_grep native-picture "$HOME_FM/data/t/native-pictures/receipt.png" "native pictures return through the entry point"
+  expect_record '.outcome == "pass" and .host == "fake-mac"' "native record"
+  # A full host refuses this remote-only attempt, without falling back locally.
+  printf '%s\n' 'host fake-mac' 'command p native -- bash t/job.sh' > "$HOME_FM/config/heavy-remote"
+  exec 6>>"$LOCK.remote.fake-mac"
+  flock 6
+  heavy --remote >/dev/null 2>&1; expect_code 65 "$?" "native refuses a busy client lane"
+  exec 6>&-
+  expect_record '.entry_kind == "not-started" and .outcome == "rejected" and .fallback == null' "native never joins the local queue"
+  hold_host
+  heavy --remote >/dev/null 2>&1; expect_code 65 "$?" "native shares the occupied host slot"
+  release_host
+  mock_host_platform linux
+  heavy --remote > "$CASE/out" 2>&1; expect_code 65 "$?" "native refuses Linux"
+  assert_grep 'require macOS' "$CASE/out" "native host refusal explains requirement"
+  for bad in 'command p native image=linux:1 -- bash t/job.sh' \
+    'service db pg 5432 1g\ncommand p native service=db -- bash t/job.sh' \
+    'command p native native -- bash t/job.sh' 'project p native' 'project p prefix'; do
+    printf 'host fake-mac\nimage global:1\n%b\n' "$bad" > "$HOME_FM/config/heavy-remote"
+    heavy --remote >/dev/null 2>&1; expect_code 2 "$?" "invalid native approval $bad"
+  done
+  [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "only the admitted native command ran"
+  pass "fm-heavy: native bypasses global image and Node preparation, shares slots, and refuses incompatible options and Linux"
+}
+
+test_output_return() {
+  local destination result
+  setup output 'mkdir -p pictures/nested; printf picture > "pictures/nested/receipt one.png"; printf proof > pictures/build.txt'
+  destination=$HOME_FM/data/t/pictures
+  heavy --remote --output-dir pictures --output-to "$destination" > "$CASE/out" 2>&1 || fail "picture return: $(cat "$CASE/out")"
+  [ "$(cat "$destination/nested/receipt one.png")" = picture ] || fail "picture contents"
+  [ "$(cat "$destination/build.txt")" = proof ] || fail "other regular output"
+  result=$HOME_FM/state/heavy-remote/$(last_record | jq -r .job)/result.json
+  jq -e '.output == {directory: "pictures", files: 2, bytes: 12, error: null}
+    and .artifacts["output.tar"].bytes <= 67108864 and (.artifacts["output.tar"].sha256 | length) == 64' "$result" >/dev/null || fail "output result record"
+  expect_host_clean "returned output scratch removed"
+  new_candidate 'mkdir pictures; echo failed-picture > pictures/error.png; exit 9'
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/failed" > "$CASE/out" 2>&1
+  expect_code 9 "$?" "command failure remains failed after returning output"
+  assert_grep failed-picture "$HOME_FM/data/t/failed/error.png" "failure output comes back"
+  pass "fm-heavy: nested regular pictures return into task data, are recorded, and return after command failure too"
+}
+
+test_output_refusals() {
+  local source destination mode
+  setup outputpaths 'mkdir pictures; echo picture > pictures/receipt.png'
+  mkdir -p "$HOME_FM/data/t" "$CASE/outside"
+  ln -s "$CASE/outside" "$HOME_FM/data/t/link"
+  for source in ../pictures /pictures pictures/../pictures pictures//nested; do
+    heavy --remote --output-dir "$source" --output-to "$HOME_FM/data/t/result" >/dev/null 2>&1
+    expect_code 2 "$?" "source path escape $source"
+  done
+  for destination in "$CASE/outside/result" "$HOME_FM/data/t/../result" "$HOME_FM/data/t/link/result" "$HOME_FM/data/t"; do
+    heavy --remote --output-dir pictures --output-to "$destination" >/dev/null 2>&1
+    expect_code 2 "$?" "destination escape $destination"
+  done
+  heavy --remote --output-dir pictures >/dev/null 2>&1; expect_code 2 "$?" "both output flags required"
+  heavy --remote --output-dir '' --output-to '' >/dev/null 2>&1; expect_code 2 "$?" "empty output arguments refuse"
+  heavy --output-dir pictures --output-to "$HOME_FM/data/t/result" >/dev/null 2>&1; expect_code 2 "$?" "output requires explicit remote request"
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" --task ../other >/dev/null 2>&1
+  expect_code 2 "$?" "task path traversal"
+  [ ! -s "$CTL/log" ] || fail "invalid output paths must refuse before contacting host"
+  exec 6>>"$LOCK.remote.fake-mac"
+  flock 6
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" >/dev/null 2>&1
+  expect_code 65 "$?" "output return refuses a busy client lane"
+  exec 6>&-
+  expect_record '.entry_kind == "not-started" and .outcome == "rejected" and .fallback == null' "output return never joins the local queue"
+  assert_absent "$REPO/pictures" "busy client lane never runs the picture command locally"
+  for mode in symlink-file symlink-dir symlink-root fifo oversized too-many missing; do
+    case $mode in
+      symlink-file) source='mkdir pictures; ln -s /etc/passwd pictures/secret' ;;
+      symlink-dir) source='mkdir pictures; ln -s /tmp pictures/escape' ;;
+      symlink-root) source='ln -s /tmp pictures' ;;
+      fifo) source='mkdir pictures; mkfifo pictures/pipe' ;;
+      oversized) source="mkdir pictures; python3 -c 'open(\"pictures/large\", \"wb\").truncate(67108865)'" ;;
+      too-many) source="mkdir pictures; python3 -c '[open(\"pictures/%d\" % n, \"w\").close() for n in range(4097)]'" ;;
+      missing) source='true' ;;
+    esac
+    new_candidate "$source"
+    heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/$mode" > "$CASE/out" 2>&1
+    expect_code 65 "$?" "unsafe output $mode"
+    expect_record '.outcome == "rejected"' "unsafe output never passes"
+    assert_absent "$HOME_FM/data/t/$mode" "unsafe output is never extracted"
+  done
+  pass "fm-heavy: output paths, symlinks, special files, missing output and size overflow refuse safely"
+}
+
+test_output_archive_tampering() {
+  local mode script
+  for mode in checksum traversal absolute symlink hardlink oversized duplicate conflict; do
+    setup "archive-$mode" 'mkdir pictures; echo picture > pictures/receipt.png'
+    # Change the archive just before its separate collection; except for checksum,
+    # update the envelope too, so extraction must independently reject its paths.
+    script='d=$(find .fm-heavy-remote -mindepth 1 -maxdepth 1 -type d | head -1)'
+    script+=$'\n'"python3 - \"\$d\" '$mode' <<'PY'
+import hashlib, io, json, os, sys, tarfile
+d, mode = sys.argv[1:]
+p = d + '/output.tar'
+if mode == 'checksum':
+    with open(p, 'ab') as f: f.write(b'bad')
+else:
+    with tarfile.open(p, 'w') as t:
+        m = tarfile.TarInfo('../escaped' if mode == 'traversal' else '/escaped' if mode == 'absolute' else 'link')
+        if mode in ('symlink', 'hardlink'):
+            m.type = tarfile.SYMTYPE if mode == 'symlink' else tarfile.LNKTYPE
+            m.linkname = '/tmp/escaped'
+        t.addfile(m)
+        if mode == 'duplicate': t.addfile(m)
+        if mode == 'conflict': t.addfile(tarfile.TarInfo('link/child'))
+    if mode == 'oversized':
+        with open(p, 'ab') as f: f.truncate(67108865)
+    with open(d + '/result.json') as f: r = json.load(f)
+    with open(p, 'rb') as f: digest = hashlib.sha256(f.read()).hexdigest()
+    r['artifacts']['output.tar'] = {'bytes': os.path.getsize(p), 'sha256': digest}
+    with open(d + '/result.json', 'w') as f: json.dump(r, f)
+PY"
+    rule tamper pre 'tar -cf - result.json run.log' 1 "$script"
+    heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+    expect_code 65 "$?" "tampered archive $mode"
+    expect_record '.outcome == "rejected"' "tampered output never passes"
+    assert_absent "$HOME_FM/data/t/result" "tampered output never extracted"
+    assert_absent "$HOME_FM/data/t/escaped" "archive cannot escape"
+  done
+  pass "fm-heavy: the receiver checks archive integrity, size, traversal, symlinks and hardlinks independently"
+}
+
+test_output_recovery() {
+  local job result destination
+  setup outputrecovery 'mkdir pictures; echo recovered > pictures/receipt.png'
+  destination=$HOME_FM/data/t/recovered
+  rule gone drop 'runner.py (wait|status)' -1
+  heavy --remote --output-dir pictures --output-to "$destination" > "$CASE/out" 2>&1
+  expect_code 75 "$?" "connection loss keeps output job unknown"
+  job=$(last_record | jq -r .job)
+  HOME="$REMOTE_HOME" python3 "$RUNNER" wait "$REMOTE_HOME/.fm-heavy-remote/$job" 20 >/dev/null
+  rm "$CTL/rules/gone"
+  # Exhausted output reconnects must also preserve the finished job and record.
+  rule archive drop 'head -c 67108865' -1
+  new_candidate 'echo next'
+  heavy --remote > "$CASE/out" 2>&1 || fail "new job may fall back while old output remains unreachable"
+  assert_present "$HOME_FM/state/heavy-remote/unknown-fake-mac/$job.json" "old output record stays open"
+  assert_present "$REMOTE_HOME/.fm-heavy-remote/$job/output.tar" "old archive stays on host"
+  rm "$CTL/rules/archive"
+  heavy --remote > "$CASE/out" 2>&1 || fail "new request returns old output: $(cat "$CASE/out")"
+  assert_grep recovered "$destination/receipt.png" "old job pictures return to their original task destination"
+  result=$HOME_FM/state/heavy-remote/$job/reconciled.json
+  jq -e '.outcome == "pass"' "$result" >/dev/null || fail "old output job closes as passed"
+  # A successful output return whose cleanup fails must not re-extract over it.
+  setup outputcleanup 'mkdir pictures; echo once > pictures/receipt.png'
+  rule cleanup drop 'runner.py cleanup' -1
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/once" > "$CASE/out" 2>&1 || fail "output before cleanup failure"
+  job=$(last_record | jq -r .job)
+  rm "$CTL/rules/cleanup"
+  new_candidate 'echo next'
+  heavy --remote > "$CASE/out" 2>&1 || fail "recorded output collection is idempotent"
+  jq -e '.outcome == "pass"' "$HOME_FM/state/heavy-remote/$job/reconciled.json" >/dev/null || fail "already returned output still passes"
+  [ "$(cat "$HOME_FM/data/t/once/receipt.png")" = once ] || fail "returned pictures unchanged"
+  pass "fm-heavy: lost connections preserve pictures, original destinations and completed collection across recovery"
+}
+
+test_prefix_approvals
+test_native_jobs
+test_output_return
+test_output_refusals
+test_output_archive_tampering
+test_output_recovery
 test_project_paths
 test_pass_and_record
 test_remote_comparison_refs

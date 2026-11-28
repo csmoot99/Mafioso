@@ -2,7 +2,7 @@
 # fm-heavy.sh - run one heavy command on this machine's shared test slot and
 # record where its time went.
 #
-# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--remote] [--phase <label>] [--reattach] -- <command> [args...]
+# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--remote] [--output-dir <relative-dir> --output-to <absolute-dir>] [--phase <label>] [--reattach] -- <command> [args...]
 #
 # The command runs exactly as workers ran it by hand before this wrapper:
 #   flock -o /tmp/fm-heavy.lock systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 <command>
@@ -56,7 +56,7 @@
 #
 # Remote destination (opt-in): config/heavy-remote approves test and e2e commands
 # on one SSH host; build and image always stay
-# local, since only the result and log come back. Lines (comments start #):
+# local. Lines (comments start #):
 #   host <ssh alias>                    required, one host
 #   command <project> [opt...] -- <words...>
 #                                       approval for one command of one project
@@ -69,6 +69,11 @@
 #                                       a throwaway service container (lowercase name,
 #                                       memory like 512m or 1g, container env) that an
 #                                       approval can start beside each of its jobs
+# Command-only options: native runs on the macOS host through the supervised
+# execute step, skips Node dependency preparation and ignores the global image.
+# It cannot be combined with image= or service=; the command manages only its own
+# simulators. prefix matches the leading argv words (no shell interpretation).
+# Exact command approvals win over prefixes; otherwise the longest prefix wins.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
 # matching approval supplies them: a command line, then project <name>, then
@@ -77,7 +82,7 @@
 #   host-slots <n>                      optional host job count (1-64), default 1
 #   timeout <seconds>                   optional positive integer, default 900
 #   offload                             optional presence line
-# Command words must match argv exactly (whitespace separates words; no shell
+# Without prefix, command words must match argv exactly (whitespace separates words; no shell
 # quoting or expansion). A malformed or unreadable config, including duplicate
 # approvals, refuses a job that would offload (--remote, or an approved command
 # with offload); every other job warns once and runs locally.
@@ -109,6 +114,13 @@
 # open-record reconciliation, including concurrent-client ownership.
 # Job copies live in state/heavy-remote/<job> in the root home, and open records
 # in state/heavy-remote/unknown-<host>.
+# --output-dir returns regular files under that relative job work directory to
+# --output-to, a new absolute directory strictly inside $FM_HOME/data/<task>/.
+# Both flags require --remote and --task; symlinks, traversal, existing targets,
+# more than 4096 files or a tar archive over 64 MiB are refused. The verified
+# result records the directory, count, bytes and archive checksum. Output is
+# collected after command failure too. Native and output-return jobs never fall
+# back to local execution: unavailable capacity or preparation refuses that attempt.
 #
 # A remote job's record has the same fields plus: host (the alias, "local" for a
 # local run), prepare_s (bundle, transfer and checkout until the job started) and
@@ -187,7 +199,7 @@ fi
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
-class=; task=; project=; remote=; phase=; reattach=
+class=; task=; project=; remote=; phase=; reattach=; output_dir=; output_to=; output_requested=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -195,6 +207,8 @@ while [ "$#" -gt 0 ]; do
     --task) task=${2:-}; shift 2 || break ;;
     --project) project=${2:-}; shift 2 || break ;;
     --remote) remote=1; shift ;;
+    --output-dir) output_requested=1; output_dir=${2:-}; shift 2 || break ;;
+    --output-to) output_requested=1; output_to=${2:-}; shift 2 || break ;;
     --phase) phase=${2:-}; shift 2 || break ;;
     --reattach) reattach=1; shift ;;
     --) shift; break ;;
@@ -251,10 +265,11 @@ fi
 
 rhost=; rslots=; rtimeout=; rimage=; offload=; approved=; rconf=$root/config/heavy-remote; rproblem=
 remote_opts=()
-# The most specific matching approval (level 3 command, 2 project, 1 project *) supplies options.
+# Exact command, longest prefix, named project, wildcard project, in that order.
 select_approval() {
-  [ "$1" -gt "$level" ] || return 0
-  level=$1; sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
+  [ "$1" -gt "$level" ] || { [ "$1" -eq 3 ] && [ "$match_words" -gt "$prefix_words" ]; } || return 0
+  level=$1; prefix_words=${match_words:-0}; sel_native=$o_native
+  sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
 }
 # The declared service line's words after the name, or status 1 when undeclared.
 service_spec() {
@@ -266,16 +281,19 @@ service_spec() {
 }
 # Approval options into o_image, o_services and o_env; returns 1 on an invalid option.
 approval_opts() {
-  o_image=; o_services=(); o_env=()
+  o_image=; o_services=(); o_env=(); o_native=; o_prefix=
   local o
   for o; do
     case $o in
+      native) [ -z "$o_native" ] || return 1; o_native=1 ;;
+      prefix) [ -z "$o_prefix" ] || return 1; o_prefix=1 ;;
       image=*) [ -z "$o_image" ] && [[ ${o#image=} =~ ^[A-Za-z0-9._/:@-]+$ ]] && o_image=${o#image=} || return 1 ;;
       service=*) [[ ${o#service=} =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1; o_services+=("${o#service=}") ;;
       env=*) [[ ${o#env=} =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]] || return 1; o_env+=("${o#env=}") ;;
       *) return 1 ;;
     esac
   done
+  [ -z "$o_native" ] || { [ -z "$o_image" ] && [ "${#o_services[@]}" -eq 0 ]; }
 }
 if [ -n "$remote" ] && [ ! -e "$rconf" ]; then
   echo "fm-heavy.sh: --remote needs $rconf" >&2; exit 2
@@ -283,7 +301,7 @@ elif [ -e "$rconf" ] && [ ! -r "$rconf" ]; then
   rproblem="cannot read $rconf"
 elif [ -e "$rconf" ]; then
   bad=; approvals=(); request=("$@"); n=0
-  svc_names=(); svc_specs=(); checks=(); level=0; sel_image=; sel_services=; sel_env=
+  svc_names=(); svc_specs=(); checks=(); level=0; prefix_words=0; sel_native=; sel_image=; sel_services=; sel_env=
   while read -r key rest || [ -n "$key" ]; do
     n=$((n + 1))
     case "$key" in
@@ -296,10 +314,15 @@ elif [ -e "$rconf" ]; then
         approval_opts ${words[@]+"${words[@]:1:d-1}"} || bad=${bad:-$n}
         checks+=("$n|$o_image|${o_services[*]-}")
         [[ $scope =~ ^[A-Za-z0-9._-]+$ ]] && [ "${words[d]:-}" = -- ] && [ "${#words[@]}" -gt $((d + 1)) ] || bad=${bad:-$n}
-        signature="$scope:"
+        signature="$scope:${o_prefix:+prefix}"
+        match_words=$((${#words[@]} - d - 1))
         match=1
         [ "$scope" = "$project" ] || match=
-        [ "$((${#words[@]} - d - 1))" -eq "${#request[@]}" ] || match=
+        if [ -n "$o_prefix" ]; then
+          [ "$((${#words[@]} - d - 1))" -le "${#request[@]}" ] || match=
+        else
+          [ "$((${#words[@]} - d - 1))" -eq "${#request[@]}" ] || match=
+        fi
         for ((j=d+1; j<${#words[@]}; j++)); do
           signature+=" ${words[j]}"
           [ "${words[j]}" = "${request[j-d-1]:-}" ] || match=
@@ -307,12 +330,15 @@ elif [ -e "$rconf" ]; then
         for prior in ${approvals[@]+"${approvals[@]}"}; do [ "$prior" != "$signature" ] || bad=${bad:-$n}; done
         approvals+=("$signature")
         [ -z "$match" ] || approved=1
-        [ -z "$match" ] || select_approval 3
+        if [ -n "$match" ]; then
+          if [ -n "$o_prefix" ]; then select_approval 3; else select_approval 4; fi
+        fi
         ;;
       project)
         words=(); read -r -a words <<< "$rest"
         scope=${words[0]:-}
         approval_opts ${words[@]+"${words[@]:1}"} || bad=${bad:-$n}
+        [ -z "$o_native$o_prefix" ] || bad=${bad:-$n}
         checks+=("$n|$o_image|${o_services[*]-}")
         [[ $scope =~ ^([A-Za-z0-9._-]+|\*)$ ]] || bad=${bad:-$n}
         signature=" project $scope"
@@ -356,6 +382,7 @@ elif [ -e "$rconf" ]; then
   done
   if [ -z "$bad" ] && [ -n "$sel_image" ]; then rimage=$sel_image; fi
   if [ -z "$bad" ]; then
+    if [ -n "$sel_native" ]; then rimage=; remote_opts+=(--native); fi
     for name in $sel_services; do remote_opts+=(--service "$name $(service_spec "$name")"); done
     for kv in $sel_env; do remote_opts+=(--env "$kv"); done
   fi
@@ -364,6 +391,14 @@ elif [ -e "$rconf" ]; then
   elif [ "${#approvals[@]}" -eq 0 ]; then rproblem="malformed $rconf: no approval line (see --help)"
   fi
   case "$class" in build|image) approved= ;; esac
+fi
+if [ -n "$output_requested" ]; then
+  if [ -z "$output_dir" ] || [ -z "$output_to" ] || [ -z "$remote" ] || ! [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "fm-heavy.sh: output return needs --remote, --task, --output-dir and --output-to" >&2; exit 2
+  fi
+  output_root=${FM_HOME:-$root}/data/$task
+  python3 "$(dirname "$SELF")/fm-heavy-remote-runner.py" validate-output "$output_dir" "$output_to" "$output_root" || exit 2
+  remote_opts+=(--output-dir "$output_dir" --output-to "$output_to" --output-root "$output_root")
 fi
 if [ -n "$rproblem" ]; then
   if [ -n "$remote" ] || { [ -n "$offload" ] && [ -n "$approved" ]; }; then
@@ -611,6 +646,12 @@ try_remote() {
     exec 8>&-
     lane=$((lane + 1))
   done
+  if [ -n "${sel_native:-}$output_requested" ]; then
+    echo "fm-heavy.sh: remote-only job cannot run: all client lanes to $rhost are busy" >&2
+    host=$rhost
+    printf 'command_not_started=true\noutcome=rejected\n' >> "$sample"
+    finish 65
+  fi
   fallback=destination-busy
 }
 
