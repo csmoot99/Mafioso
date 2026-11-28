@@ -1266,7 +1266,7 @@ It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer 
 Approved classes are test and e2e; build and image stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
-Without `offload`, container execution on the destination still requires `--remote`; a native command approval always selects the destination.
+Without `offload`, container execution on the destination still requires `--remote`.
 The destination's capacity is independent of local capacity; `host-slots 2` permits two concurrent jobs including its own heavy jobs, while omission retains one job at a time.
 The destination's own heavy commands keep using the original lock unchanged; the [runner's header](../bin/fm-heavy-remote-runner.py) owns additional slot admission and host-waiter priority.
 No running job is stopped for another.
@@ -1289,7 +1289,7 @@ An approval may carry `image=<ref>` for its own image, such as a browser image f
 A command approval may instead carry `native` to run directly on the macOS destination through the same supervised execute step, even when a global `image` line exists.
 Native approvals refuse `image=` and `service=` options and refuse a non-macOS destination; project-wide native approvals are not supported.
 Native commands skip automatic Node runtime and dependency preparation, share host slots and command timeouts with container jobs, and must manage only their own simulators.
-For test and e2e commands, a matching native approval selects the destination even without `--remote` or `offload`, independently of local slot availability.
+For test and e2e commands, a matching native approval requires explicit `--remote`; without it the invocation refuses before execution, including when `offload` is configured.
 For example, these approvals permit only the named native command families:
 
 ```text
@@ -1303,7 +1303,8 @@ The [entry point's help](../bin/fm-heavy.sh) owns output path requirements and t
 The job result records output counts, bytes, archive checksum and any packaging or collection error.
 Missing or invalid output rejects a command that passed; a command that failed or timed out keeps its own outcome and exit code, with the output error recorded beside it, both during direct collection and reconciliation.
 Output is returned after command failure too when it is available and valid.
-Native and output-return jobs refuse an unavailable destination or preparation failure rather than running locally, because local execution cannot fulfill those remote requirements.
+Native and output-return jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
+The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 This return uses the same approved `fm-heavy.sh --remote` route; it needs no additional source export or launch-consent change.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.

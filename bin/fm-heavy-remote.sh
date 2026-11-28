@@ -40,8 +40,9 @@
 # command runs inside that Linux container image on the host (see the runner).
 # --native uses the host execute step on macOS, without an image, services or
 # automatic dependency preparation. Native jobs and output-return jobs refuse
-# local fallback. --output-dir is packed after execution; the client verifies its
-# bounded archive and extracts regular files into a new --output-to directory
+# local fallback; busy/unreachable/earlier-running admission returns to the caller
+# for remote-only retry, while genuine preparation refusals reject.
+# --output-dir is packed after execution; the client verifies its bounded archive and extracts regular files into a new --output-to directory
 # strictly inside --output-root. The entry point supplies that task data root;
 # callers must use bin/fm-heavy.sh, which owns output argument validation.
 #
@@ -157,6 +158,12 @@ fallback() {  # <reason>: no project command started; the caller keeps the comma
   rm -f "$record"
   [ -z "$sig" ] || finish cancelled $((128 + sig))  # a signalled job never runs, here or locally
   if [ -n "$native$output_dir" ]; then
+    case "$1" in
+      destination-busy|unreachable|unknown-job-running)
+        emit fallback "$1"
+        echo "fm-heavy-remote: waiting for $host ($1); remote-only job stays queued" >&2
+        exit 0 ;;
+    esac
     echo "fm-heavy-remote: remote-only job cannot run on $host ($1)" >&2
     emit command_not_started true
     finish rejected 65

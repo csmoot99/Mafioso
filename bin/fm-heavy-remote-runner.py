@@ -194,7 +194,7 @@ def pack_output(jdir, directory):
     count = total = 0
     try:
         target = os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(target, "wb") as target_handle, tarfile.open(fileobj=target_handle, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        with os.fdopen(target, "wb") as target_handle, tarfile.open(fileobj=target_handle, mode="w", format=tarfile.PAX_FORMAT) as tar:
             for directory_path, dirs, files, fd in os.fwalk(".", dir_fd=base, follow_symlinks=False):
                 for name in dirs:
                     if not stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):

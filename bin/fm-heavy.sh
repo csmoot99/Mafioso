@@ -72,8 +72,8 @@
 # Command-only options: native runs on the macOS host through the supervised
 # execute step, skips Node dependency preparation and ignores the global image.
 # It cannot be combined with image= or service=; the command manages only its own
-# simulators. A native approval always selects the remote host for test/e2e,
-# regardless of --remote, offload or local slot availability.
+# simulators. Native-approved test/e2e commands need an explicit --remote;
+# without it the invocation is refused before execution, including with offload.
 # prefix matches the leading argv words (no shell interpretation).
 # Exact command approvals win over prefixes; otherwise the longest prefix wins.
 # Approval options: image=<ref> (overrides the image line), service=<name>
@@ -96,7 +96,7 @@
 # --remote requires an approval and requests remote first. With offload, an
 # approved command automatically tries the host when all local slots are busy;
 # otherwise it runs locally. Without offload or --remote the local behavior is
-# unchanged except for native approvals. The host's own heavy jobs count toward host-slots and
+# unchanged for container approvals. The host's own heavy jobs count toward host-slots and
 # go first: a job is sent only while capacity is free and none of the host's jobs
 # waits for it, and no running job of either kind is stopped for another. Each job
 # waiting for a local slot leaves a <lock>.waiting/<pid> marker for that check,
@@ -123,13 +123,17 @@
 # result records the directory, count, bytes and archive checksum. Output is
 # collected after command failure too; an output error rejects a passing command
 # but preserves a command's failure or timeout with its output error recorded.
-# Native and output-return jobs never fall
-# back to local execution: unavailable capacity or preparation refuses that attempt.
+# Native and output-return jobs never fall back to local execution. Busy client
+# lanes, a busy host, earlier running jobs and temporary host unreachability retry
+# in the same queue loop, remotely only. Admission waits at most the configured
+# timeout (default 900 seconds), then returns queue-timeout (76) without execution;
+# the host command has its own timeout using that same setting. Other preparation
+# refusals and failed evidence checks reject the attempt (65).
 #
 # A remote job's record has the same fields plus: host (the alias, "local" for a
 # local run), prepare_s (bundle, transfer and checkout until the job started) and
 # collect_s (fetching and checking the result; both null for a local run),
-# outcome (pass, failed, timeout, rejected, lost, unknown or cancelled; null for
+# outcome (pass, failed, timeout, queue-timeout, rejected, lost, unknown or cancelled; null for
 # a local run), job (the remote job id), candidate (the commit run),
 # snapshot (true when this remote attempt created an uncommitted-work snapshot,
 # otherwise false; reset to false on local fallback),
@@ -404,7 +408,8 @@ if [ -n "$output_requested" ]; then
   python3 "$(dirname "$SELF")/fm-heavy-remote-runner.py" validate-output "$output_dir" "$output_to" "$output_root" || exit 2
   remote_opts+=(--output-dir "$output_dir" --output-to "$output_to" --output-root "$output_root")
 fi
-[ -z "${sel_native:-}" ] || [ -z "$approved" ] || remote=1
+[ -z "${sel_native:-}" ] || [ -z "$approved" ] || [ -n "$remote" ] || {
+  echo "fm-heavy.sh: native-approved command needs --remote" >&2; exit 2; }
 if [ -n "$rproblem" ]; then
   if [ -n "$remote" ] || { [ -n "$offload" ] && [ -n "$approved" ]; }; then
     echo "fm-heavy.sh: $rproblem" >&2; exit 2
@@ -418,6 +423,9 @@ elif [ -e "$rconf" ]; then
   rtimeout=${rtimeout:-900}
   rslots=${rslots:-1}
 fi
+
+remote_only=$output_requested
+[ -z "$approved" ] || remote_only+=${sel_native:-}
 
 # Keep argv boundaries and empty arguments; use the platform's SHA-256 tool.
 sha256() {
@@ -621,6 +629,7 @@ try_local() {
 # Each client lane keeps its legacy lock through collection; the host runner
 # enforces the global count across clients and native host jobs.
 remote_recheck=0
+queue_deadline=$((SECONDS + ${rtimeout:-900}))
 try_remote() {
   local lane lane_lock
   lane=1
@@ -651,12 +660,6 @@ try_remote() {
     exec 8>&-
     lane=$((lane + 1))
   done
-  if [ -n "${sel_native:-}$output_requested" ]; then
-    echo "fm-heavy.sh: remote-only job cannot run: all client lanes to $rhost are busy" >&2
-    host=$rhost
-    printf 'command_not_started=true\noutcome=rejected\n' >> "$sample"
-    finish 65
-  fi
   fallback=destination-busy
 }
 
@@ -669,13 +672,19 @@ fi
 # the blocking single-slot path and its signal handling, and multiple slots retry.
 # A waiting job leaves a marker beside the lock, so a remote job offered to this
 # machine (bin/fm-heavy-remote-runner.py) yields to it.
-if [ -z "$slot" ]; then
+if [ -z "$slot" ] && [ -z "$remote_only" ]; then
   { [ -d "$lock.waiting" ] || mkdir "$lock.waiting" 2>/dev/null; } && printf '%s\n' "$task" > "$lock.waiting/$$"
 fi
 while [ -z "$slot" ]; do
+  if [ -n "$remote_only" ] && [ "$SECONDS" -ge "$queue_deadline" ]; then
+    echo "fm-heavy.sh: remote admission timed out waiting for $rhost ($fallback)" >&2
+    host=$rhost
+    printf 'command_not_started=true\noutcome=queue-timeout\n' >> "$sample"
+    finish 76
+  fi
   case "$remote:$fallback" in
     1:destination-busy|1:unreachable|1:unknown-job-running)
-      try_local && break
+      if [ -z "$remote_only" ]; then try_local && break; fi
       [ "$SECONDS" -lt "$remote_recheck" ] || try_remote "$@"
       interruptible sleep 2
       ;;

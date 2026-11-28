@@ -2026,16 +2026,7 @@ test_native_jobs() {
   [ ! -s "$CTL/docker.log" ] || fail "native may not invoke docker even with global image"
   assert_grep native-picture "$HOME_FM/data/t/native-pictures/receipt.png" "native pictures return through the entry point"
   expect_record '.outcome == "pass" and .host == "fake-mac"' "native record"
-  # A full host refuses this remote-only attempt, without falling back locally.
   printf '%s\n' 'host fake-mac' 'command p native -- bash t/job.sh' > "$HOME_FM/config/heavy-remote"
-  exec 6>>"$LOCK.remote.fake-mac"
-  flock 6
-  heavy --remote >/dev/null 2>&1; expect_code 65 "$?" "native refuses a busy client lane"
-  exec 6>&-
-  expect_record '.entry_kind == "not-started" and .outcome == "rejected" and .fallback == null' "native never joins the local queue"
-  hold_host
-  heavy --remote >/dev/null 2>&1; expect_code 65 "$?" "native shares the occupied host slot"
-  release_host
   mock_host_platform linux
   heavy --remote > "$CASE/out" 2>&1; expect_code 65 "$?" "native refuses Linux"
   assert_grep 'require macOS' "$CASE/out" "native host refusal explains requirement"
@@ -2049,23 +2040,102 @@ test_native_jobs() {
   pass "fm-heavy: native bypasses global image and Node preparation, shares slots, and refuses incompatible options and Linux"
 }
 
-test_native_approval_always_uses_host() {
+test_native_requires_remote() {
   local offload
   for offload in '' offload; do
-    setup "native-auto-$offload" 'test "${NATIVE_ENV:-}" = host || exit 99; echo native >> "$HOME/runs"'
+    setup "native-explicit-$offload" 'test "${NATIVE_ENV:-}" = host || exit 99; echo native >> "$HOME/runs"'
     mock_host_platform darwin
     printf '%s\n' 'host fake-mac' 'command p native env=NATIVE_ENV=host -- bash t/job.sh' "$offload" > "$HOME_FM/config/heavy-remote"
-    heavy > "$CASE/out" 2>&1 || fail "native approval with a free local slot: $(cat "$CASE/out")"
-    expect_record '.host == "fake-mac" and .outcome == "pass"' "native never chooses a free local slot"
+    heavy > "$CASE/out" 2>&1; expect_code 2 "$?" "native approval requires an explicit remote request"
+    assert_grep 'needs --remote' "$CASE/out" "native refusal names the required flag"
+    [ ! -s "$CTL/log" ] || fail "native approval alone never contacts host"
     hold_local
-    heavy > "$CASE/out" 2>&1 || fail "native approval with a busy local slot: $(cat "$CASE/out")"
+    heavy > "$CASE/out" 2>&1; expect_code 2 "$?" "native approval cannot implicitly offload"
     release_local
-    expect_record '.host == "fake-mac" and .outcome == "pass"' "native routing does not depend on local occupancy"
-    [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 2 ] || fail "both native commands execute on host"
-    printf '%s\n' 'invalid setting' >> "$HOME_FM/config/heavy-remote"
-    heavy >/dev/null 2>&1; expect_code 2 "$?" "malformed native config never silently runs locally"
+    heavy --remote > "$CASE/out" 2>&1 || fail "explicit native request: $(cat "$CASE/out")"
+    expect_record '.host == "fake-mac" and .outcome == "pass"' "explicit native request uses host"
+    [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "only the explicit request executes"
   done
-  pass "fm-heavy: native approvals always select the host, with or without offload and independent of local occupancy"
+  pass "fm-heavy: native approvals require --remote, with or without offload and independent of local occupancy"
+}
+
+test_remote_only_queue() {
+  local mode obstacle pid opts job entries
+  for mode in native output; do
+    for obstacle in client host unreachable unknown; do
+      setup "remote-queue-$mode-$obstacle" 'echo old > "$HOME/old"; until [ -e "$HOME/release" ]; do sleep 0.1; done' 20
+      if [ "$obstacle" = unknown ]; then
+        rule gone drop 'runner.py (wait|status)' -1
+        heavy --remote > "$CASE/out" 2>&1; expect_code 75 "$?" "create unknown running job"
+        job=$(last_record | jq -r .job)
+        rm "$CTL/rules/gone"
+      fi
+      new_candidate 'if [ "$HOME" != "$FAKE_SSH_HOME" ]; then echo local > "$FAKE_SSH_CTL/local-ran"; exit 99; fi; echo ran >> "$HOME/runs"; mkdir pictures; echo picture > pictures/receipt.png'
+      opts=()
+      if [ "$mode" = native ]; then
+        mock_host_platform darwin
+        printf '%s\n' 'command p native -- bash t/job.sh' > "$CASE/approval"
+        sed -i '/^command /d' "$HOME_FM/config/heavy-remote"
+        cat "$CASE/approval" >> "$HOME_FM/config/heavy-remote"
+      else
+        opts=(--output-dir pictures --output-to "$HOME_FM/data/t/pictures")
+      fi
+      observe_remote_checks
+      case "$obstacle" in
+        client) hold_remote ;;
+        host) hold_host ;;
+        unreachable) rule blip drop '^true$' -1 ;;
+      esac
+      entries=0; [ ! -f "$LOG" ] || entries=$(wc -l < "$LOG")
+      FM_HEAVY_REMOTE_RECHECK=0 heavy --remote "${opts[@]}" > "$CASE/out" 2>&1 3>&- 4>&- 5>&- & pid=$!
+      wait_for_recheck
+      if [ -f "$LOG" ]; then [ "$(wc -l < "$LOG")" -eq "$entries" ] || fail "queued request must not finish early"; fi
+      assert_absent "$CTL/local-ran" "remote-only request never runs locally while queued"
+      case "$obstacle" in
+        client) release_remote ;;
+        host) release_host ;;
+        unreachable) rm "$CTL/rules/blip" ;;
+        unknown) : > "$REMOTE_HOME/release" ;;
+      esac
+      wait "$pid" || fail "remote-only $mode resumes after $obstacle: $(cat "$CASE/out")"
+      expect_record '.host == "fake-mac" and .outcome == "pass" and .wait_s >= 0' "remote-only job waits then uses host"
+      [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "queued command runs once"
+      assert_absent "$CTL/local-ran" "remote-only request never falls back locally"
+      if [ "$mode" = output ]; then assert_grep picture "$HOME_FM/data/t/pictures/receipt.png" "queued pictures return"; fi
+      if [ "$obstacle" = unknown ]; then
+        jq -e '.outcome == "pass"' "$HOME_FM/state/heavy-remote/$job/reconciled.json" >/dev/null || fail "old running job reconciles before new command"
+      fi
+    done
+  done
+  pass "fm-heavy: native and output jobs wait remotely for client/host capacity, connectivity and earlier jobs, then run once"
+}
+
+test_remote_only_queue_timeout() {
+  local mode obstacle opts
+  for mode in native output; do
+    for obstacle in client host unreachable; do
+      setup "remote-queue-timeout-$mode-$obstacle" 'echo unexpected > "$FAKE_SSH_CTL/ran"' 2
+      opts=()
+      if [ "$mode" = native ]; then
+        mock_host_platform darwin
+        sed -i 's/command p --/command p native --/' "$HOME_FM/config/heavy-remote"
+      else
+        opts=(--output-dir pictures --output-to "$HOME_FM/data/t/pictures")
+      fi
+      case "$obstacle" in
+        client) hold_remote ;;
+        host) hold_host ;;
+        unreachable) rule down drop '^true$' -1 ;;
+      esac
+      FM_HEAVY_REMOTE_RECHECK=0 heavy --remote "${opts[@]}" > "$CASE/out" 2>&1 5>&-
+      expect_code 76 "$?" "remote-only queue timeout differs from evidence rejection and command timeout"
+      case "$obstacle" in client) release_remote ;; host) release_host ;; esac
+      expect_record '.host == "fake-mac" and .outcome == "queue-timeout" and .entry_kind == "not-started" and .command_exit == null and .wait_s >= 2' "queue timeout records no execution"
+      assert_absent "$CTL/ran" "queue timeout never executes locally or remotely"
+      assert_absent "$HOME_FM/data/t/pictures" "queue timeout never creates output destination"
+    done
+  done
+  pass "fm-heavy: remote-only admission timeout is bounded and distinguishable from rejection or command timeout"
 }
 
 test_output_error_preserves_command_failure() {
@@ -2119,6 +2189,14 @@ test_output_return() {
   heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/failed" > "$CASE/out" 2>&1
   expect_code 9 "$?" "command failure remains failed after returning output"
   assert_grep failed-picture "$HOME_FM/data/t/failed/error.png" "failure output comes back"
+  new_candidate 'mkdir pictures; python3 -c "from pathlib import Path; p=Path(\"pictures\")/(\"d\"*180)/(\"e\"*180); p.mkdir(parents=True); (p/(\"n\"*140+\".png\")).write_text(\"long-picture\")"'
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/long" > "$CASE/out" 2>&1 || fail "long output names: $(cat "$CASE/out")"
+  if ! python3 - "$HOME_FM/data/t/long" <<'PYLONG'
+import sys
+from pathlib import Path
+assert (Path(sys.argv[1])/('d'*180)/('e'*180)/('n'*140+'.png')).read_text() == 'long-picture'
+PYLONG
+  then fail "long regular output paths retain names and contents"; fi
   pass "fm-heavy: nested regular pictures return into task data, are recorded, and return after command failure too"
 }
 
@@ -2141,13 +2219,6 @@ test_output_refusals() {
   heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" --task ../other >/dev/null 2>&1
   expect_code 2 "$?" "task path traversal"
   [ ! -s "$CTL/log" ] || fail "invalid output paths must refuse before contacting host"
-  exec 6>>"$LOCK.remote.fake-mac"
-  flock 6
-  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" >/dev/null 2>&1
-  expect_code 65 "$?" "output return refuses a busy client lane"
-  exec 6>&-
-  expect_record '.entry_kind == "not-started" and .outcome == "rejected" and .fallback == null' "output return never joins the local queue"
-  assert_absent "$REPO/pictures" "busy client lane never runs the picture command locally"
   for mode in symlink-file symlink-dir symlink-root fifo oversized too-many missing; do
     case $mode in
       symlink-file) source='mkdir pictures; ln -s /etc/passwd pictures/secret' ;;
@@ -2242,7 +2313,9 @@ test_output_recovery() {
 
 test_prefix_approvals
 test_native_jobs
-test_native_approval_always_uses_host
+test_native_requires_remote
+test_remote_only_queue
+test_remote_only_queue_timeout
 test_output_error_preserves_command_failure
 test_output_return
 test_output_refusals
