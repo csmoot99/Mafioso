@@ -80,7 +80,8 @@ if [ -n "$executions" ]; then
           | if .job != null and .execution_id == .job and .candidate != null
               and $receipt.candidate == .candidate then
               if $receipt.outcome == "absent" then .entry_kind = "not-started"
-              elif ($receipt.outcome | IN("pass", "failed", "timeout", "cancelled", "prepare-failed"))
+              elif (($receipt.outcome | IN("pass", "failed", "timeout", "cancelled", "prepare-failed"))
+                  or ($receipt.outcome == "rejected" and $receipt.command_verified == true))
                 and $result.id == .job and $result.sha == .candidate
                 and $result.command_sha256 == .command_sha256 then
                 if ($result.command_started_at | type) == "number" and .source_sha256 != null then

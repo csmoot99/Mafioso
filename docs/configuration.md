@@ -1241,7 +1241,8 @@ An approval is `command <project> -- <words...>` for one command, `project <proj
 A project approval never covers a `no-mistakes` drive call, which needs this machine's gate.
 Blank lines and lines starting with `#` are ignored; duplicate settings, duplicate approvals, unknown keys, invalid values or an unreadable file refuse a job that would offload (`--remote`, or an approved command with `offload`) with an error naming the file and problem, while every other heavy job prints one warning and runs locally under the local slot.
 An approval covers the project named by the caller's `--project`, which also accepts clone or current-repository paths as described by [`fm-heavy.sh --help`](../bin/fm-heavy.sh); a job with no project never leaves this machine.
-Command approval words are separated by whitespace and must match the caller's argument vector exactly; the command-only `prefix` option instead matches its leading whole words, allowing task-specific trailing arguments.
+Command approval words are separated by whitespace and must match the caller's argument vector exactly; the command-only `native prefix` options instead match its leading whole words, allowing task-specific trailing arguments.
+A `prefix` without `native` is refused; container approvals remain exact.
 Shell quoting and expansion are not interpreted.
 Exact command approvals take precedence over prefixes, followed by the longest matching prefix, a named project approval, and a wildcard project approval.
 For example:
@@ -1263,7 +1264,7 @@ When the root home's `config/heavy-remote` configures a host, Codex ship and sco
 Workers launched by local secondmates use that same root configuration for the consent's host and approvals, while the authorized command retains the invoking `FM_HOME`; a child-only configuration grants no consent.
 [`bin/fm-spawn.sh`](../bin/fm-spawn.sh)'s `codex_developer_flag` owns the exact command scope and exclusions: consent is limited to the unmodified `fm-heavy.sh` entry point enforcing the existing approvals, with no policy or configuration overrides, and does not authorize other source-transfer routes.
 It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer enabled; [runtime verification](verification/runtime-backends.md#codex-remote-source-authorization) records the consent checks and their limits.
-Approved classes are test and e2e; build and image stay local.
+Container approvals cover test and e2e; build is also eligible with a matching native command approval and explicit `--remote`, while container builds and image jobs stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
 Without `offload`, container execution on the destination still requires `--remote`.
@@ -1289,7 +1290,7 @@ An approval may carry `image=<ref>` for its own image, such as a browser image f
 A command approval may instead carry `native` to run directly on the macOS destination through the same supervised execute step, even when a global `image` line exists.
 Native approvals refuse `image=` and `service=` options and refuse a non-macOS destination; project-wide native approvals are not supported.
 Native commands skip automatic Node runtime and dependency preparation, share host slots and command timeouts with container jobs, and must manage only their own simulators.
-For test and e2e commands, a matching native approval requires explicit `--remote`; without it the invocation refuses before execution, including when `offload` is configured.
+For test, e2e and build commands, a matching native approval requires explicit `--remote`; without it the invocation refuses before execution, including when `offload` is configured.
 For example, these approvals permit only the named native command families:
 
 ```text
@@ -1305,7 +1306,8 @@ Missing or invalid output rejects a command that passed; a command that failed o
 Output is returned after command failure too when it is available and valid.
 Native and output-return jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
 The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
-This return uses the same approved `fm-heavy.sh --remote` route; it needs no additional source export or launch-consent change.
+Picture return uses the same approved `fm-heavy.sh --remote` route.
+The Codex launch consent additionally names native builds, limited to matching native command approvals through that entry point.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.
 Inside the image, Node runtimes come from `~/.fm-heavy-remote/linux/runtimes` on the destination instead of its own runtimes, and dependency caches, Playwright browsers, the pnpm store and the npm cache from `~/.fm-heavy-remote/linux/cache`.

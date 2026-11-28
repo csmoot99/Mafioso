@@ -809,6 +809,17 @@ The positive session waited for its command to finish, and the probe preserved t
 `tests/fm-codex-hook-layer-live-e2e.test.sh` refreshes real `codex debug prompt-input` rendering for absent, hostless, configured ship and configured scout launches without model tokens.
 A real reviewer acceptance check requires fresh model sessions and an explicitly approved remote source payload; prompt rendering alone does not establish transfer approval.
 
+Refreshed 2026-11-28 on Linux with codex-cli 0.171.0 for the native iPad lane.
+With `CODE_ROOT` naming the Firstmate code root and the working directory at that root, the focused command was:
+
+```sh
+bash "$CODE_ROOT/bin/fm-test-run.sh" --jobs 1 tests/fm-heavy-remote.test.sh tests/fm-spawn-launch-env.test.sh tests/fm-codex-hook-layer-live-e2e.test.sh
+```
+
+It reported `FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=507392`.
+The live guard reported `ok - codex codex-cli 0.171.0 renders remote consent for configured ships and scouts only`, including the native-build approval boundary in the real rendered launch instructions.
+This refresh verifies configuration rendering; it does not establish reviewer acceptance of a native build or exercise Xcode or simulators.
+
 ## Codex crewmate safety posture
 
 Verified 2026-10-14 on codex-cli 0.162.1, Linux x86_64 (WSL2), with no prompt submitted to any model.

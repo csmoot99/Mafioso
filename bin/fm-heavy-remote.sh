@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# fm-heavy-remote.sh - run one approved portable test command on a remote host
+# fm-heavy-remote.sh - run one approved test or native build command on a remote host
 # over SSH instead of this machine's heavy slot. bin/fm-heavy.sh --remote calls
 # it; it is not a user command.
 #
 # usage: fm-heavy-remote.sh --host <ssh alias> --timeout <seconds> --sample <file>
-#          --state-dir <dir> --project <name> [--class test|e2e] [--image <ref>] [--host-slots <1-64>]
+#          --state-dir <dir> --project <name> [--class test|e2e|build] [--image <ref>] [--host-slots <1-64>]
 #          [--service "<name> <image> <port> <memory> [KEY=VALUE...]"]... [--env KEY=VALUE]...
 #          [--native] [--output-dir <relative-dir> --output-to <absolute-dir> --output-root <task-data-dir>]
 #          -- <command> [args...]
 #
-# The command must be a repository-relative portable command run from the
-# repository root. A clean tree uses HEAD; uncommitted work uses a snapshot
+# The command runs from the repository root; container commands must be portable.
+# A clean tree uses HEAD; uncommitted work uses a snapshot
 # commit with HEAD as parent, including tracked changes and non-ignored untracked
 # files as git add -A would, without changing the real index or working tree.
 # snapshot=true in the sample identifies that candidate. The job:
@@ -31,6 +31,8 @@
 #   4. removes the host's scratch and anything the job still owns.
 # A job counts as passed only when every check holds and the command exited 0. The
 # job's stages are written to the --sample file for bin/fm-heavy.sh's record.
+# Reconciliation receipts set command_verified only after result identity checks,
+# including when output rejection follows a verified command result.
 # Verified result times and status use command_started_at, command_ended_at and
 # command_exit; these are absent until a result passes verification.
 #
@@ -94,8 +96,8 @@
 #               and its record closes on the next request.
 #   finished    its result is collected for its own record only, never as a pass
 #               for the new candidate; its scratch is removed and the record closes
-#               into <state-dir>/<job>/reconciled.json (job, candidate, outcome and
-#               reconciled_at). outcome is pass, failed, prepare-failed, timeout, cancelled,
+#               into <state-dir>/<job>/reconciled.json (job, candidate, outcome,
+#               command_verified and reconciled_at). outcome is pass, failed, prepare-failed, timeout, cancelled,
 #               rejected, lost, or absent when the job never arrived. A signal
 #               while its result is collected or checked leaves the record open.
 #   unreachable the record stays; fallback=unreachable.
@@ -159,8 +161,10 @@ fallback() {  # <reason>: no project command started; the caller keeps the comma
   [ -z "$sig" ] || finish cancelled $((128 + sig))  # a signalled job never runs, here or locally
   if [ -n "$native$output_dir" ]; then
     case "$1" in
-      destination-busy|unreachable|unknown-job-running)
-        emit fallback "$1"
+      destination-busy|unreachable|unknown-job-running|transfer-failed)
+        # An interrupted upload was proved absent before reaching this fallback.
+        # Reuse the unreachable retry cadence without changing container fallback.
+        if [ "$1" = transfer-failed ]; then emit fallback unreachable; else emit fallback "$1"; fi
         echo "fm-heavy-remote: waiting for $host ($1); remote-only job stays queued" >&2
         exit 0 ;;
     esac
@@ -302,7 +306,7 @@ reconcile_job() {
   return "$rc"
 }
 reconcile_locked_job() {
-  local record=$1 id rdir runner jdir sha cmd_sha bundle_sha state outcome rc owner owner_start output_dir output_to output_root
+  local record=$1 id rdir runner jdir sha cmd_sha bundle_sha state outcome rc owner owner_start output_dir output_to output_root command_verified=false
   [ -e "$record" ] || return 0
   # Another live driver owns collection. Once it exits, ordinary reconciliation
   # applies, including to unknown jobs. Start time protects against PID reuse.
@@ -341,7 +345,9 @@ reconcile_locked_job() {
       rc=$?
       if [ "$rc" -eq 255 ] || [ -n "$sig" ]; then blocked=unreachable; return 1; fi
       outcome=rejected
+      command_verified=false
       if [ "$rc" -eq 0 ] && result_problem >/dev/null; then
+        command_verified=true
         return_output >/dev/null
         rc=$?
         [ "$rc" -ne 255 ] || { blocked=unreachable; return 1; }
@@ -354,7 +360,8 @@ reconcile_locked_job() {
     *) blocked=unreachable; return 1 ;;
   esac
   [ -e "$jdir/reconciled.json" ] || jq -c --arg outcome "$outcome" --argjson at "$(date +%s)" \
-    '{job: .id, candidate: .sha, outcome: $outcome, reconciled_at: $at}' "$record" > "$jdir/reconciled.json"
+    --argjson verified "${command_verified:-false}" \
+    '{job: .id, candidate: .sha, outcome: $outcome, command_verified: $verified, reconciled_at: $at}' "$record" > "$jdir/reconciled.json"
   echo "fm-heavy-remote: earlier job $id on $host ended $outcome (kept in $jdir)" >&2
   cleanup_remote
   [ ! -e "$record" ] || { blocked=unreachable; return 1; }
@@ -527,15 +534,6 @@ if [ "$state" = lost ] || [ "$state" = absent ]; then
 fi
 [ -n "$collected" ] || reject "result or log missing or incomplete"
 why=$(result_problem) || reject "${why:-the checks did not finish}"
-return_output
-crc=$?
-if [ "$crc" -eq 255 ]; then
-  emit collect_s "$(($(date +%s) - collect_began))"
-  [ -z "$sig" ] || { cleanup_remote; finish cancelled $((128 + sig)); }
-  finish unknown 75
-fi
-[ "$crc" -eq 0 ] || reject "output return failed"
-emit collect_s "$(($(date +%s) - collect_began))"
 if jq -e '(.command_started_at | type) == "number"' "$jdir/result.json" >/dev/null; then
   emit command_started_at "$(jq -r '.command_started_at // empty' "$jdir/result.json")"
   emit command_ended_at "$(jq -r '.command_ended_at // empty' "$jdir/result.json")"
@@ -546,6 +544,15 @@ elif jq -e '.outcome == "cancelled" and has("command_started_at") and .command_s
   emit command_not_started true
 fi
 emit cpu "$(jq -r '.cpu_usec' "$jdir/result.json")"
+return_output
+crc=$?
+if [ "$crc" -eq 255 ]; then
+  emit collect_s "$(($(date +%s) - collect_began))"
+  [ -z "$sig" ] || { cleanup_remote; finish cancelled $((128 + sig)); }
+  finish unknown 75
+fi
+[ "$crc" -eq 0 ] || reject "output return failed"
+emit collect_s "$(($(date +%s) - collect_began))"
 cleanup_remote
 
 outcome=$(result_outcome)

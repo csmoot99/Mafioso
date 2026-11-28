@@ -504,6 +504,7 @@ test_codex_remote_authorization() {
     case "$setting" in
       configured|child-ship|child-scout)
         for out in "$ROOT/bin/fm-heavy.sh" "FM_HOME=$HOME_DIR" '--class test or --class e2e, --remote' \
+          '--class build only for a matching native command approval' \
           "$root_home/config/heavy-remote" 'full Git bundle including repository history' \
           'session-kit, localvault and dotfiles must never be sent' 'operator-controlled test host fm-mac' 'does not authorize direct ssh, scp, rsync'; do
           assert_contains "$grant" "$out" 'Codex remote grant lost a boundary'

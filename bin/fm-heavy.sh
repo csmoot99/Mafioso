@@ -55,8 +55,8 @@
 # and slot are null.
 #
 # Remote destination (opt-in): config/heavy-remote approves test and e2e commands
-# on one SSH host; build and image always stay
-# local. Lines (comments start #):
+# on one SSH host, plus explicitly requested native builds. Container builds and
+# image jobs stay local. Lines (comments start #):
 #   host <ssh alias>                    required, one host
 #   command <project> [opt...] -- <words...>
 #                                       approval for one command of one project
@@ -72,9 +72,9 @@
 # Command-only options: native runs on the macOS host through the supervised
 # execute step, skips Node dependency preparation and ignores the global image.
 # It cannot be combined with image= or service=; the command manages only its own
-# simulators. Native-approved test/e2e commands need an explicit --remote;
+# simulators. Native-approved test/e2e/build commands need an explicit --remote;
 # without it the invocation is refused before execution, including with offload.
-# prefix matches the leading argv words (no shell interpretation).
+# prefix requires native and matches the leading argv words (no shell interpretation).
 # Exact command approvals win over prefixes; otherwise the longest prefix wins.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
@@ -301,6 +301,9 @@ approval_opts() {
       *) return 1 ;;
     esac
   done
+  [ -z "$o_prefix" ] || [ -n "$o_native" ] || {
+    echo "fm-heavy.sh: prefix requires native" >&2; return 1
+  }
   [ -z "$o_native" ] || { [ -z "$o_image" ] && [ "${#o_services[@]}" -eq 0 ]; }
 }
 if [ -n "$remote" ] && [ ! -e "$rconf" ]; then
@@ -398,7 +401,10 @@ elif [ -e "$rconf" ]; then
   elif [ -z "$rhost" ]; then rproblem="malformed $rconf: no host line (see --help)"
   elif [ "${#approvals[@]}" -eq 0 ]; then rproblem="malformed $rconf: no approval line (see --help)"
   fi
-  case "$class" in build|image) approved= ;; esac
+  case "$class" in
+    build) [ -n "$sel_native" ] || approved= ;;
+    image) approved= ;;
+  esac
 fi
 if [ -n "$output_requested" ]; then
   if [ -z "$output_dir" ] || [ -z "$output_to" ] || [ -z "$remote" ] || ! [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then

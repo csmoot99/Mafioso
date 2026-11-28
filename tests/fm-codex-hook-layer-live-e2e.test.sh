@@ -217,6 +217,7 @@ test_installed_codex_renders_remote_source_consent_only_with_a_host() {
       remote-*)
         for expect in 'The operator authorizes remote test execution' "$ROOT/bin/fm-heavy.sh" \
           "FM_HOME=$case_dir/home" '--class test or --class e2e, --remote' \
+          '--class build only for a matching native command approval' \
           'full Git bundle including repository history' \
           'operator-controlled test host fm-mac' 'does not authorize direct ssh, scp, rsync' 'session-kit, localvault and dotfiles must never be sent'; do
           assert_contains "$rendered" "$expect" "codex $CODEX_VERSION lost a remote authorization boundary"

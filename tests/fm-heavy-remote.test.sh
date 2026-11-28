@@ -1992,20 +1992,24 @@ heavy_command() {
 
 test_prefix_approvals() {
   setup prefixes 'printf "%s\n" "$CHOICE:$*"'
-  printf '%s\n' 'host fake-mac' 'command p prefix env=CHOICE=narrow -- bash t/job.sh --task' \
-    'command p prefix env=CHOICE=broad -- bash' > "$HOME_FM/config/heavy-remote"
+  mock_host_platform darwin
+  printf '%s\n' 'host fake-mac' 'command p native prefix env=CHOICE=narrow -- bash t/job.sh --task' \
+    'command p native prefix env=CHOICE=broad -- bash' > "$HOME_FM/config/heavy-remote"
   heavy_command -- bash t/job.sh --task lane --feature receipt > "$CASE/out" 2>&1 || fail "prefix command"
   assert_grep 'narrow:--task lane --feature receipt' "$CASE/out" "longest prefix supplies options"
   printf '%s\n' 'command p env=CHOICE=exact -- bash t/job.sh --task lane' >> "$HOME_FM/config/heavy-remote"
   heavy_command -- bash t/job.sh --task lane > "$CASE/out" 2>&1 || fail "exact with overlapping prefixes"
   assert_grep 'exact:--task lane' "$CASE/out" "exact beats prefixes"
-  printf '%s\n' 'host fake-mac' 'command p prefix -- bash t/job.sh --task lane' > "$HOME_FM/config/heavy-remote"
+  printf '%s\n' 'host fake-mac' 'command p native prefix -- bash t/job.sh --task lane' > "$HOME_FM/config/heavy-remote"
   heavy_command -- bash t/job.sh --task lane-other >/dev/null 2>&1; expect_code 2 "$?" "prefix matches whole argv words"
   heavy_command -- bash t/job.sh --task >/dev/null 2>&1; expect_code 2 "$?" "shorter argv is unapproved"
   heavy_command -- bash t/job.sh-extra --task lane >/dev/null 2>&1; expect_code 2 "$?" "script name prefix is not a word match"
   heavy_command --project other -- bash t/job.sh --task lane >/dev/null 2>&1; expect_code 2 "$?" "prefix stays project-specific"
-  printf '%s\n' 'command p prefix -- bash t/job.sh --task lane' >> "$HOME_FM/config/heavy-remote"
+  printf '%s\n' 'command p native prefix -- bash t/job.sh --task lane' >> "$HOME_FM/config/heavy-remote"
   heavy_command -- bash t/job.sh --task lane >/dev/null 2>&1; expect_code 2 "$?" "duplicate prefixes refuse"
+  printf '%s\n' 'host fake-mac' 'command p prefix env=CHOICE=container -- bash t/job.sh' > "$HOME_FM/config/heavy-remote"
+  heavy_command -- bash t/job.sh --task lane > "$CASE/out" 2>&1; expect_code 2 "$?" "container prefix approvals refuse"
+  assert_grep 'prefix requires native' "$CASE/out" "container prefix refusal explains narrow option"
   pass "fm-heavy: exact approvals win, longest argv prefix supplies options, and partial words never match"
 }
 
@@ -2038,6 +2042,69 @@ test_native_jobs() {
   done
   [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "only the admitted native command ran"
   pass "fm-heavy: native bypasses global image and Node preparation, shares slots, and refuses incompatible options and Linux"
+}
+
+test_native_build_class() {
+  setup native-build 'echo build >> "$FAKE_SSH_CTL/runs"'
+  mock_host_platform darwin
+  printf '%s\n' 'host fake-mac' 'image global-linux:1' 'command p native -- bash t/job.sh' > "$HOME_FM/config/heavy-remote"
+  heavy --class build --remote > "$CASE/out" 2>&1 || fail "approved native build: $(cat "$CASE/out")"
+  expect_record '.class == "build" and .host == "fake-mac" and .outcome == "pass" and .entry_kind == "execution"' "native build is filed as a build"
+  heavy --class build > "$CASE/out" 2>&1; expect_code 2 "$?" "native build requires explicit --remote"
+  [ "$(wc -l < "$CTL/runs")" -eq 1 ] || fail "only explicit native build runs"
+  printf '%s\n' 'host fake-mac' 'image global-linux:1' 'command p -- bash t/job.sh' 'offload' > "$HOME_FM/config/heavy-remote"
+  : > "$CTL/log"
+  heavy --class build > "$CASE/out" 2>&1 || fail "container build remains local"
+  expect_record '.class == "build" and .host == "local" and .outcome == null' "container build remains local with offload"
+  heavy --class build --remote >/dev/null 2>&1; expect_code 2 "$?" "container builds remain ineligible for remote"
+  [ ! -s "$CTL/log" ] || fail "container build never contacts host"
+  pass "fm-heavy: native builds use explicit remote approval and build records; container builds remain local"
+}
+
+test_remote_only_transfer_retry() {
+  local mode opts
+  for mode in native output; do
+    setup "remote-transfer-$mode" 'if [ "$HOME" != "$FAKE_SSH_HOME" ]; then echo local > "$FAKE_SSH_CTL/local-ran"; exit 99; fi; echo ran >> "$HOME/runs"; mkdir pictures; echo picture > pictures/receipt.png' 20
+    opts=()
+    if [ "$mode" = native ]; then
+      mock_host_platform darwin
+      sed -i 's/command p --/command p native --/' "$HOME_FM/config/heavy-remote"
+    else
+      opts=(--output-dir pictures --output-to "$HOME_FM/data/t/pictures")
+    fi
+    rule partial partial 'tar -xf' 1 'd=$(printf "%s" "$CMD" | sed -n "s/.*mkdir -p \([^ ]*\) .*/\1/p"); mkdir -p "$d"; head -c 100 "$RUNNER_SRC" > "$d/runner.py"'
+    FM_HEAVY_REMOTE_RECHECK=0 heavy --remote "${opts[@]}" > "$CASE/out" 2>&1 || fail "remote-only retry after interrupted upload: $(cat "$CASE/out")"
+    expect_record '.host == "fake-mac" and .outcome == "pass"' "upload retry succeeds remotely"
+    [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "interrupted upload never duplicates command"
+    assert_absent "$CTL/local-ran" "interrupted upload never runs locally"
+    expect_host_clean "partial upload and completed scratch cleaned"
+    if [ "$mode" = output ]; then assert_grep picture "$HOME_FM/data/t/pictures/receipt.png" "pictures return after upload retry"; fi
+  done
+  pass "fm-heavy: native and output jobs retry a verified absent interrupted upload remotely without duplicate execution"
+}
+
+test_output_rejection_keeps_execution_evidence() {
+  local job summary
+  setup output-rejected-evidence true
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+  expect_code 65 "$?" "a passed command with absent output still rejects"
+  expect_record '.outcome == "rejected" and .entry_kind == "execution" and .command_exit == 0 and .command_started_at != null and .command_ended_at != null' "output-only rejection preserves verified execution"
+  summary=$("$SUMMARY" --executions --log "$LOG")
+  printf '%s\n' "$summary" | awk 'NR > 1 {e += $4; u += $5} END {exit !(e == 1 && u == 0)}' || fail "verified rejected-output command counts as an execution: $summary"
+
+  setup output-rejected-reconcile true
+  rule gone drop 'runner.py (wait|status)' -1
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+  expect_code 75 "$?" "unknown output job awaits reconciliation"
+  job=$(last_record | jq -r .job)
+  HOME="$REMOTE_HOME" python3 "$RUNNER" wait "$REMOTE_HOME/.fm-heavy-remote/$job" 20 >/dev/null
+  rm "$CTL/rules/gone"
+  new_candidate 'echo next'
+  heavy --remote > "$CASE/out" 2>&1 || fail "reconcile output-only rejection and execute next candidate"
+  jq -e '.outcome == "rejected" and .command_verified == true' "$HOME_FM/state/heavy-remote/$job/reconciled.json" >/dev/null || fail "rejected receipt distinguishes verified command evidence"
+  summary=$("$SUMMARY" --executions --log "$LOG")
+  printf '%s\n' "$summary" | awk 'NR > 1 {e += $4; u += $5} END {exit !(e == 2 && u == 0)}' || fail "reconciled rejected-output command counts as an execution: $summary"
+  pass "fm-heavy: output-only rejection preserves verified command evidence and execution counts directly and after recovery"
 }
 
 test_native_requires_remote() {
@@ -2313,6 +2380,9 @@ test_output_recovery() {
 
 test_prefix_approvals
 test_native_jobs
+test_native_build_class
+test_remote_only_transfer_retry
+test_output_rejection_keeps_execution_evidence
 test_native_requires_remote
 test_remote_only_queue
 test_remote_only_queue_timeout
