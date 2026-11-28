@@ -215,6 +215,28 @@ JOB
   pass "fm-heavy --remote: only origin's default comparison ref and its history survive clean and dirty exports"
 }
 
+test_unexpected_comparison_ref() {
+  local job out
+  job=$(cat <<'JOB'
+git rev-parse HEAD || exit 1
+refs=$(git bundle list-heads "$(git remote get-url origin)" | awk '$2 ~ /^refs\/remotes\// {print $2}')
+test -z "$refs"
+JOB
+)
+  setup unexpected-comparison "$job"
+  git -C "$REPO" update-ref refs/remotes/origin/main "$SHA"
+  git -C "$REPO" update-ref refs/remotes/other/main "$SHA"
+  git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/other/main
+  source_fingerprint > "$CASE/before"
+  out=$(heavy --remote 2>&1) || fail "unexpected comparison target: $out"
+  expect_record '.host == "fake-mac" and .outcome == "pass" and .fallback == null' "unexpected comparison target still runs remotely"
+  assert_contains "$out" "$SHA" "the exact candidate runs without a comparison ref"
+  source_fingerprint > "$CASE/after"
+  cmp "$CASE/before" "$CASE/after" || fail "unexpected comparison export changed source state"
+  expect_host_clean "unexpected comparison scratch removed"
+  pass "fm-heavy --remote: unexpected origin/HEAD omits comparison refs without falling back locally"
+}
+
 test_dirty_snapshot() {
   setup snapshot 'test "$(cat tracked)" = modified && test ! -e deleted && test "$(cat new)" = untracked && test ! -e .env && git rev-parse HEAD && git rev-parse HEAD^'
   printf 'original\n' > "$REPO/tracked"
@@ -1952,6 +1974,7 @@ test_project_paths() {
 test_project_paths
 test_pass_and_record
 test_remote_comparison_refs
+test_unexpected_comparison_ref
 test_dirty_snapshot
 test_hidden_untracked_snapshot
 test_snapshot_failure

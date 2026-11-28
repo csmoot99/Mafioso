@@ -302,7 +302,6 @@ case "$comparison_ref" in
     if git rev-parse --verify "$comparison_ref^{commit}" >/dev/null 2>&1; then
       bundle_revs+=("$comparison_ref")
     fi ;;
-  *) fallback invalid-comparison-ref ;;
 esac
 status=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all 2>/dev/null) || fallback snapshot-failed
 emit source_dirty false
