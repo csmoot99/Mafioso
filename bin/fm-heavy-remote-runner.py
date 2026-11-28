@@ -24,7 +24,7 @@ Dependency copies persist per project under ~/.fm-heavy-remote/cache, keyed by
 lockfile/package settings and runtime versions. Each job has private modules.
 A job directory lives under ~/.fm-heavy-remote and holds manifest.json (project,
 class, job id, candidate sha, command argv and its digest, bundle digest,
-timeout, image, services and job env) and src.bundle (the candidate revision with its history).
+timeout, image, services and job env) and src.bundle (the candidate revision, the default-branch comparison ref and their history).
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional
@@ -426,6 +426,11 @@ def cmd_start(jdir):
     cloned = git("clone", "-q", "--no-checkout", bundle, work)
     if cloned.returncode or git("-C", work, "checkout", "-q", "--detach", sha).returncode:
         die(10, "refused: could not check out %s: %s" % (sha, cloned.stderr.strip()))
+    # clone does not restore the bundled remote-tracking comparison ref.
+    # Keep its original name and value for checks using the default branch.
+    restored = git("-C", work, "fetch", "-q", bundle, "+refs/remotes/*:refs/remotes/*")
+    if restored.returncode:
+        die(10, "refused: could not restore comparison refs: %s" % restored.stderr.strip())
     if git("-C", work, "rev-parse", "HEAD").stdout.strip() != sha:
         die(10, "refused: checkout is not %s" % sha)
     try:
