@@ -670,7 +670,7 @@ The optional local, gitignored `config/zombie-warning` is a JSON object with the
 For example, `{"threshold":2000,"reset":1000,"growth_window":3600,"growth_min_seconds":1200,"growth_increase":100}` selects the defaults.
 With one-minute samples, the growth rule catches a steady buildup of 150 zombies per hour in 40 minutes and 250 per hour in 24 minutes, before the absolute threshold.
 Counts may plateau or fall within the window; the rule tests the net rise rather than requiring an increase at every sample.
-Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a host zombie alarm; the supervision cycle records this error in its bounded triage log.
+Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a new host zombie alarm; the supervision cycle records this error in its bounded triage log.
 Samples older than `growth_window` expire; missed samples retain recent evidence, while a backward clock or an unreadable process table resets it.
 The first warning becomes an ordinary `check: host-zombies` notification naming the top three parent PIDs, their commands and counts, and Docker container names when their cgroups and a bounded read-only runtime lookup permit it.
 The process table is read once per sample; only a warning reads those three parents' cgroups and attempts one Docker inspect, with a two-second timeout.
