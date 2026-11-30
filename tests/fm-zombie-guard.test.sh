@@ -63,34 +63,45 @@ snapshot(2000)
 assert 'threshold reached' in run(1360)
 print('ok - threshold, pending delivery, once per episode and strict re-arm')
 
-reset()
-for i in range(6):
-    snapshot(30 + 4*i)
-    out = run(1000 + 60*i)
-    assert ('sustained growth' in out) == (i == 5)
-run(1300, '--ack-warning')
-snapshot(54)
-assert run(1360) == '', 'early growth must stay latched below reset'
-snapshot(24)
-assert run(1420) == ''
+for rate, expected_minute in ((150, 40), (250, 24)):
+    reset()
+    for minute in range(expected_minute + 1):
+        snapshot(30 + rate * minute // 60)
+        out = run(1000 + 60*minute)
+        assert ('sustained growth' in out) == (minute == expected_minute), (rate, minute, out)
+run(2440, '--ack-warning')
+snapshot(140)
+assert run(2500) == '', 'early growth must stay latched below reset'
+snapshot(64)
+assert run(2560) == ''
 snapshot(2000)
-assert 'threshold reached' in run(1480)
-print('ok - sustained growth and early-growth re-arm')
+assert 'threshold reached' in run(2620)
+print('ok - 150/h warns in 40 minutes, 250/h in 24; early-growth re-arm')
 
-for sequence in ([30,34,34,42,46,50], [30,34,33,42,46,50]):
+for sequence in ([100]*70, [100,120,90,110,105,95,100]*10):
     reset()
     for i, count in enumerate(sequence):
         snapshot(count)
         assert run(1000 + 60*i) == ''
 reset()
-for i in range(6):
-    snapshot(30 + 4*i)
-    assert run(1000 + 30*i) == '', 'rapid calls cannot manufacture steady growth'
+for i in range(10):
+    snapshot(30 + 20*i)
+    assert run(1000 + 30*i) == '', 'rapid calls cannot manufacture sustained growth'
 reset()
-for i in range(6):
-    snapshot(30 + 4*i)
-    assert run(1000 + 240*i) == '', 'large gaps break growth evidence'
-print('ok - flat, falling, rapid and discontinuous counts do not alarm')
+for i in range(10):
+    snapshot(30 + 12*i)
+    out = run(1000 + 240*i)
+    assert ('sustained growth' in out) == (i == 9), (i, out)
+reset()
+snapshot(30)
+assert run(1000) == ''
+snapshot(120)
+assert run(2200) == ''
+snapshot(140)
+assert run(900) == '', 'backward clock must reset growth evidence'
+snapshot(240)
+assert 'sustained growth' in run(2100)
+print('ok - flat/noisy counts stay quiet; bursty growth retains gaps; backward clock resets')
 
 cid = 'a'*64
 (proc / '10').mkdir()
@@ -155,15 +166,26 @@ for damaged in ('{"history":', '[]', 'null'):
     assert run(1060) == '', 'recovered state must latch the new episode'
 print('ok - truncated and non-object bookkeeping recovers and resumes episode tracking')
 
-for samples in range(2, 6):
-    reset({'growth_samples': samples})
-    assert 'growth_seconds' in run(1000, invalid_config=True)
-reset({'growth_samples': 2, 'growth_seconds': 60, 'growth_increase': 4})
+for settings in ({'growth_min_seconds': 3601}, {'growth_window': 59},
+                 {'growth_window': 86401}, {'growth_samples': 6}, {'growth_seconds': 300}):
+    reset(settings)
+    run(1000, invalid_config=True)
+reset({'growth_min_seconds': 60, 'growth_increase': 4})
 snapshot(30)
 assert run(1000) == ''
 snapshot(34)
 assert 'sustained growth' in run(1060)
-print('ok - impossible growth windows rejected; reachable custom window warns')
+reset({'growth_min_seconds': 1800})
+for minute in range(31):
+    snapshot(30 + 250 * minute // 60)
+    out = run(1000 + 60*minute)
+    assert ('sustained growth' in out) == (minute == 30)
+reset({'growth_window': 1200})
+for minute in range(61):
+    snapshot(30 + 150 * minute // 60)
+    assert run(1000 + 60*minute) == '', 'expired samples cannot establish net rise'
+assert len(json.loads((state / '.zombie-health.json').read_text())['history']) == 21
+print('ok - config validation and each growth setting changes warning behavior')
 PY
 
 # Drive the real cycle: ps is replaced only for the guard's one snapshot;
@@ -207,3 +229,22 @@ data = json.load(open(sys.argv[1]))
 assert data['active'] is True and 'pending' not in data
 PY
 pass 'real watcher queues an ordinary host warning and acknowledges its episode'
+
+dir=$(make_case config-error)
+mkdir -p "$dir/config" "$dir/home"
+printf '{"threshold":800}\n' > "$dir/config/zombie-warning"
+# An unauthenticated check ends the cycle through the normal rejection callback.
+touch "$dir/state/fixture.check.sh"
+PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/state" \
+  FM_CONFIG_OVERRIDE="$dir/config" python3 - "$ROOT/bin/fm-watch.sh" "$dir" <<'PY'
+from pathlib import Path
+import subprocess, sys
+watcher, directory = sys.argv[1], Path(sys.argv[2])
+result = subprocess.run(['bash', watcher], capture_output=True, text=True, timeout=30)
+assert result.returncode == 0, result
+assert 'check: rejected unauthenticated state checks:' in result.stdout, result
+assert 'host-zombies' not in result.stdout, result
+assert 'invalid config/zombie-warning: reset must be below threshold' in (
+    directory / 'state/.watch-triage.log').read_text()
+PY
+pass 'watcher records rejected configuration without raising a host zombie alarm'

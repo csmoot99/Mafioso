@@ -20,8 +20,8 @@ import sys
 import time
 
 
-DEFAULTS = dict(threshold=2000, reset=1000, growth_samples=6,
-                growth_seconds=300, growth_increase=20)
+DEFAULTS = dict(threshold=2000, reset=1000, growth_window=3600,
+                growth_min_seconds=1200, growth_increase=100)
 
 
 def save(path, data):
@@ -118,10 +118,8 @@ def sample(args):
         error = 'all settings must be positive integers'
     elif config['reset'] >= config['threshold']:
         error = 'reset must be below threshold'
-    elif not 2 <= config['growth_samples'] <= 120:
-        error = 'growth_samples must be between 2 and 120'
-    elif config['growth_seconds'] > 60 * (config['growth_samples'] - 1):
-        error = 'growth_seconds must not exceed 60 * (growth_samples - 1) for one-minute samples'
+    elif not 60 <= config['growth_min_seconds'] <= config['growth_window'] <= 86400:
+        error = 'require 60 <= growth_min_seconds <= growth_window <= 86400'
     else:
         error = None
     if error:
@@ -138,10 +136,11 @@ def sample(args):
         return
     counts = Counter(ppid for ppid, state, _ in rows.values() if state.startswith('Z'))
     count = sum(counts.values())
-    # A restart, backward clock, or missed cadence cannot establish steady growth.
-    if history and not 60 <= now - history[-1][0] <= 180:
+    # Missed samples retain evidence, but a backward clock starts a fresh window.
+    if history and now < history[-1][0]:
         history = []
-    history = (history + [[now, count]])[-config['growth_samples']:]
+    history = [item for item in history if now - item[0] <= config['growth_window']]
+    history.append([now, count])
     data['history'] = history
     if data.get('active'):
         if count < data['rearm_below']:
@@ -149,10 +148,8 @@ def sample(args):
             data['history'] = [[now, count]]
         save(path, data)
         return
-    growing = (len(history) == config['growth_samples']
-               and history[-1][0] - history[0][0] >= config['growth_seconds']
-               and count - history[0][1] >= config['growth_increase']
-               and all(b[1] > a[1] for a, b in zip(history, history[1:])))
+    growing = (now - history[0][0] >= config['growth_min_seconds']
+               and count - history[0][1] >= config['growth_increase'])
     if count >= config['threshold'] or growing:
         cause = 'threshold reached' if count >= config['threshold'] else 'sustained growth'
         data['pending'] = (
@@ -170,9 +167,9 @@ def main():
     home = Path(os.environ.get('FM_HOME', Path(__file__).resolve().parent.parent))
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         'config/zombie-warning: JSON positive integers threshold=2000, reset=1000, '
-        'growth_samples=6, growth_seconds=300, growth_increase=20. Growth requires '
-        'strict increases across all six samples over at least five minutes. '
-        'growth_seconds must be at most 60 * (growth_samples - 1). '
+        'growth_window=3600, growth_min_seconds=1200, growth_increase=100. Growth '
+        'requires that net rise from the oldest sample in the window over at least '
+        'growth_min_seconds; require 60 <= growth_min_seconds <= growth_window <= 86400. '
         'Re-arm below min(reset, half the warning count), minimum one.'))
     parser.add_argument('--state', type=Path, default=Path(os.environ.get('FM_STATE_OVERRIDE', home / 'state')))
     parser.add_argument('--config', type=Path, default=Path(os.environ.get('FM_CONFIG_OVERRIDE', home / 'config')))

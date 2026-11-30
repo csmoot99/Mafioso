@@ -2964,7 +2964,10 @@ while :; do
   # The guard retains a pending warning until the queue append succeeds.
   if [ "$(age_of "$STATE/.last-zombie-sample")" -ge 60 ]; then
     touch "$STATE/.last-zombie-sample"
-    zombie_warning=$(python3 "$SCRIPT_DIR/fm-zombie-guard.py" --state "$STATE" --config "$CONFIG" 2>/dev/null) || zombie_warning=
+    zombie_warning=$(python3 "$SCRIPT_DIR/fm-zombie-guard.py" --state "$STATE" --config "$CONFIG" 2>"$STATE/.zombie-error") || {
+      triage_log "$(cat "$STATE/.zombie-error")"
+      zombie_warning=
+    }
     if [ -n "$zombie_warning" ]; then
       fm_wake_append check host-zombies "$zombie_warning" || exit 1
       python3 "$SCRIPT_DIR/fm-zombie-guard.py" --state "$STATE" --ack-warning >/dev/null 2>&1 || true

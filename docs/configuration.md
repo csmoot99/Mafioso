@@ -663,15 +663,15 @@ The optional local, gitignored `config/zombie-warning` is a JSON object with the
 | --- | --- | --- |
 | `threshold` | 2000 | Warn at or above this zombie count. |
 | `reset` | 1000 | Upper bound on the count below which a warning episode re-arms; must be below `threshold`. |
-| `growth_samples` | 6 | Number of consecutive strictly increasing samples, from 2 through 120. |
-| `growth_seconds` | 300 | Minimum elapsed seconds across those samples. |
-| `growth_increase` | 20 | Minimum total increase across those samples. |
+| `growth_window` | 3600 | Retain samples from this many seconds, at most 86400 (one day). |
+| `growth_min_seconds` | 1200 | Minimum elapsed seconds from the oldest retained sample, at least 60 and at most `growth_window`. |
+| `growth_increase` | 100 | Minimum net increase from that oldest sample to the current count. |
 
-For example, `{"threshold":2000,"reset":1000,"growth_samples":6,"growth_seconds":300,"growth_increase":20}` selects the defaults.
-With one-minute samples, the growth rule catches a buildup around 250 zombies per hour in about five minutes, before the absolute threshold.
-`growth_seconds` must not exceed `60 * (growth_samples - 1)`, so the configured window can complete with ordinary one-minute samples.
-Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a host zombie alarm.
-A sample gap exceeding three minutes, a backward clock, or an unreadable process table resets growth evidence.
+For example, `{"threshold":2000,"reset":1000,"growth_window":3600,"growth_min_seconds":1200,"growth_increase":100}` selects the defaults.
+With one-minute samples, the growth rule catches a steady buildup of 150 zombies per hour in 40 minutes and 250 per hour in 24 minutes, before the absolute threshold.
+Counts may plateau or fall within the window; the rule tests the net rise rather than requiring an increase at every sample.
+Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a host zombie alarm; the supervision cycle records this error in its bounded triage log.
+Samples older than `growth_window` expire; missed samples retain recent evidence, while a backward clock or an unreadable process table resets it.
 The first warning becomes an ordinary `check: host-zombies` notification naming the top three parent PIDs, their commands and counts, and Docker container names when their cgroups and a bounded read-only runtime lookup permit it.
 The process table is read once per sample; only a warning reads those three parents' cgroups and attempts one Docker inspect, with a two-second timeout.
 An unavailable runtime or parent detail omits the container name; unreadable or malformed process input and invalid configuration withhold alarms.
