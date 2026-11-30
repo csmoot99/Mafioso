@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Fixture process tables exercise zombie thresholds, growth, episode delivery,
+# re-arming, optional container names and unavailable input through the CLI.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/wake-helpers.sh
+. "$ROOT/tests/wake-helpers.sh"
+TMP_ROOT=$(fm_test_tmproot fm-zombie-guard)
+python3 - "$ROOT" "$TMP_ROOT" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root, tmp = map(Path, sys.argv[1:])
+guard = root / 'bin/fm-zombie-guard.py'
+state, config, proc, fakebin = [tmp / name for name in ('state', 'config', 'proc', 'bin')]
+for directory in (state, config, proc, fakebin):
+    directory.mkdir()
+table = tmp / 'table'
+env = os.environ.copy()
+env['PATH'] = str(fakebin) + os.pathsep + env['PATH']
+
+def snapshot(count, extra=''):
+    table.write_text('10 1 S parent command with spaces\n' + ''.join(
+        f'{i+100} 10 Z ssl_client\n' for i in range(count)) + extra)
+
+def run(now, *flags):
+    result = subprocess.run([sys.executable, str(guard), '--state', str(state),
+        '--config', str(config), '--process-table', str(table), '--proc-root', str(proc),
+        '--now', str(now), *flags], text=True, capture_output=True, env=env)
+    assert result.returncode == 0, result.stderr
+    assert not result.stderr, result.stderr
+    return result.stdout.strip()
+
+def reset(settings=None):
+    for p in state.iterdir():
+        p.unlink()
+    (config / 'zombie-warning').write_text(json.dumps(settings or {}))
+
+snapshot(1999)
+assert run(1000) == ''
+snapshot(2000)
+warning = run(1060)
+assert '2000 zombie' in warning and 'threshold reached' in warning
+assert 'parent PID 10 (parent command with spaces): 2000' in warning
+assert run(1061) == warning, 'pending delivery must survive restart'
+assert run(1061, '--ack-warning') == ''
+snapshot(2500)
+assert run(1120) == ''
+snapshot(1000)
+assert run(1180) == ''
+snapshot(2000)
+assert run(1240) == '', 'equal to lower bound must not re-arm'
+snapshot(999)
+assert run(1300) == ''
+snapshot(2000)
+assert 'threshold reached' in run(1360)
+print('ok - threshold, pending delivery, once per episode and strict re-arm')
+
+reset()
+for i in range(6):
+    snapshot(30 + 4*i)
+    out = run(1000 + 60*i)
+    assert ('sustained growth' in out) == (i == 5)
+run(1300, '--ack-warning')
+snapshot(54)
+assert run(1360) == '', 'early growth must stay latched below reset'
+snapshot(24)
+assert run(1420) == ''
+snapshot(2000)
+assert 'threshold reached' in run(1480)
+print('ok - sustained growth and early-growth re-arm')
+
+for sequence in ([30,34,34,42,46,50], [30,34,33,42,46,50]):
+    reset()
+    for i, count in enumerate(sequence):
+        snapshot(count)
+        assert run(1000 + 60*i) == ''
+reset()
+for i in range(6):
+    snapshot(30 + 4*i)
+    assert run(1000 + 30*i) == '', 'rapid calls cannot manufacture steady growth'
+reset()
+for i in range(6):
+    snapshot(30 + 4*i)
+    assert run(1000 + 240*i) == '', 'large gaps break growth evidence'
+print('ok - flat, falling, rapid and discontinuous counts do not alarm')
+
+cid = 'a'*64
+(proc / '10').mkdir()
+(proc / '10' / 'cgroup').write_text(f'0::/system.slice/docker-{cid}.scope\n')
+docker = fakebin / 'docker'
+docker.write_text('#!/bin/sh\nprintf "%s /leftover-test\\n" "' + cid + '"\n')
+docker.chmod(0o755)
+reset()
+snapshot(2000)
+assert 'container leftover-test' in run(1000)
+docker.write_text('#!/bin/sh\nexit 127\n')
+reset()
+assert '2000 zombie' in run(1000) and 'container leftover-test' not in run(1001)
+# A missing executable is independent of an installed but unavailable runtime.
+docker.unlink()
+env['PATH'] = str(fakebin)
+reset()
+assert '2000 zombie' in run(1000)
+print('ok - cgroup container name, unavailable runtime and missing runtime')
+reset()
+(proc / '10' / 'cgroup').write_bytes(b'\xffinvalid cgroup detail')
+assert '2000 zombie' in run(1000)
+print('ok - unreadable parent detail retains the measured warning')
+reset({'threshold': 10, 'reset': 5})
+table.write_text('10 1 S first\n20 1 S second\n30 1 S third\n40 1 S fourth\n' +
+    ''.join(f'{i+100} {parent} Z dead\n' for i, parent in enumerate(
+        [10]*3 + [20]*4 + [30]*2 + [40])))
+out = run(1000)
+assert out.index('PID 20 (second): 4') < out.index('PID 10 (first): 3') < out.index('PID 30 (third): 2')
+assert 'PID 40' not in out
+reset()
+table.write_text(''.join(f'{i+100} 10 Z dead\n' for i in range(2000)))
+assert 'parent PID 10 (unavailable): 2000' in run(1000)
+print('ok - top three parent counts and vanished parent command')
+
+for text in ('', 'malformed input\n', '10 1 S parent\ninvalid\n'):
+    reset()
+    table.write_text(text)
+    assert run(1000) == ''
+reset()
+table.unlink()
+assert run(1000) == ''
+snapshot(2000)
+assert 'threshold reached' in run(1060), 'unreadable input must recover'
+run(1060, '--ack-warning')
+table.unlink()
+assert run(1120) == ''
+snapshot(2100)
+assert run(1180) == '', 'unreadable input must not re-arm an episode'
+for settings in ({'threshold': 'bad'}, {'reset': 3000}, {'unknown': 1}):
+    reset(settings)
+    assert run(1000) == ''
+print('ok - missing, empty and malformed input/config never alarms or re-arms')
+PY
+
+# Drive the real cycle: ps is replaced only for the guard's one snapshot;
+# lock/process-identity probes still use the platform ps.
+dir=$(make_case watcher)
+mkdir -p "$dir/config" "$dir/home"
+real_ps=$(command -v ps)
+cat > "$dir/fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '-A -o pid=,ppid=,stat=,comm=' ]; then
+  printf 'sample\n' >> "$FM_ZOMBIE_SAMPLE_LOG"
+  printf '10 1 S fixture-parent\n11 10 Z dead-child\n12 10 Z dead-child\n'
+else
+  exec "$FM_ZOMBIE_REAL_PS" "$@"
+fi
+SH
+chmod +x "$dir/fakebin/ps"
+printf '{"threshold":2,"reset":1}\n' > "$dir/config/zombie-warning"
+PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/state" \
+  FM_CONFIG_OVERRIDE="$dir/config" FM_ZOMBIE_REAL_PS="$real_ps" \
+  FM_ZOMBIE_SAMPLE_LOG="$dir/samples" FM_POLL=1 FM_HEARTBEAT=999999 \
+  bash "$ROOT/bin/fm-watch.sh" > "$dir/output" 2> "$dir/error" &
+watch_pid=$!
+for ((i=0; i<300; i++)); do
+  kill -0 "$watch_pid" 2>/dev/null || break
+  sleep 0.1
+done
+if kill -0 "$watch_pid" 2>/dev/null; then
+  kill "$watch_pid"
+  wait "$watch_pid" || true
+  cat "$dir/error" >&2
+  fail 'watcher did not deliver host warning'
+fi
+wait "$watch_pid"
+assert_contains "$(cat "$dir/output")" 'check: host-zombies: 2 zombie'
+assert_contains "$(cat "$dir/state/.wake-queue")" $'check\thost-zombies\tcheck: host-zombies: 2 zombie'
+assert_equals "$(wc -l < "$dir/samples" | tr -d ' ')" 1 'one process snapshot'
+python3 - "$dir/state/.zombie-health.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data['active'] is True and 'pending' not in data
+PY
+pass 'real watcher queues an ordinary host warning and acknowledges its episode'
