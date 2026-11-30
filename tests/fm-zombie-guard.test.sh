@@ -78,6 +78,39 @@ snapshot(2000)
 assert 'threshold reached' in run(2620)
 print('ok - 150/h warns in 40 minutes, 250/h in 24; early-growth re-arm')
 
+reset()
+for minute in range(21):
+    snapshot(150 + 5*minute)
+    out = run(1000 + 60*minute)
+    assert ('sustained growth' in out) == (minute == 20)
+run(2200, '--ack-warning')
+snapshot(150)
+assert run(2260) == '', 'partial cleanup remains above the initial re-arm bound'
+snapshot(1999)
+assert run(2320) == ''
+snapshot(2000)
+out = run(2380)
+assert 'threshold reached' in out, 'growth latch must not hide threshold escalation'
+assert run(2381) == out, 'pending escalation survives restart'
+run(2381, '--ack-warning')
+snapshot(2100)
+assert run(2440) == ''
+snapshot(150)
+assert run(2500) == ''
+snapshot(2000)
+assert run(2560) == '', 'threshold escalation must happen only once before re-arm'
+snapshot(124)
+assert run(2620) == ''
+snapshot(2000)
+assert 'threshold reached' in run(2680)
+print('ok - growth warning permits one threshold escalation after partial cleanup')
+
+reset()
+snapshot(1999)
+assert run(1000) == ''
+snapshot(2000)
+assert 'threshold reached' in run(1059), 'the watcher alone owns cadence; no 59-second skip'
+
 for sequence in ([100]*70, [100,120,90,110,105,95,100]*10):
     reset()
     for i, count in enumerate(sequence):

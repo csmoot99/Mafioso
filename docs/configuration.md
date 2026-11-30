@@ -675,7 +675,8 @@ Samples older than `growth_window` expire; missed samples retain recent evidence
 The first warning becomes an ordinary `check: host-zombies` notification naming the top three parent PIDs, their commands and counts, and Docker container names when their cgroups and a bounded read-only runtime lookup permit it.
 The process table is read once per sample; only a warning reads those three parents' cgroups and attempts one Docker inspect, with a two-second timeout.
 An unavailable runtime or parent detail omits the container name; unreadable or malformed process input and invalid configuration withhold alarms.
-The warning persists across supervision restarts, and another warning requires a measured count below the smaller of `reset` and half the count at the previous warning (rounded down, with a minimum of one).
+Warnings persist across supervision restarts; a growth-only warning permits one escalation when the count reaches `threshold`, so an earlier growth warning cannot hide the threshold warning.
+After a threshold warning, another episode requires a measured count below the smaller of `reset` and half the count at the initial warning (rounded down, with a minimum of one).
 This lower bound also prevents an early growth warning from re-arming while the count continues upward below `reset`.
 Unreadable, truncated or non-object episode bookkeeping is replaced by fresh measured state; a warning may repeat after such a recovery, so damaged bookkeeping cannot permanently silence the diagnostic.
 No process or container is killed, reaped, stopped, removed or pruned; any removal of a named leftover container requires its owner's approval.

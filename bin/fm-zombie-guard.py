@@ -127,8 +127,6 @@ def sample(args):
         return 2
     now = args.now if args.now is not None else int(time.time())
     history = data.get('history', [])
-    if history and now - history[-1][0] < 60 and now >= history[-1][0]:
-        return
     rows = read_table(args.process_table)
     if rows is None:
         data['history'] = []
@@ -146,8 +144,11 @@ def sample(args):
         if count < data['rearm_below']:
             data['active'] = False
             data['history'] = [[now, count]]
-        save(path, data)
-        return
+            save(path, data)
+            return
+        if data.get('threshold_warned', True) or count < config['threshold']:
+            save(path, data)
+            return
     growing = (now - history[0][0] >= config['growth_min_seconds']
                and count - history[0][1] >= config['growth_increase'])
     if count >= config['threshold'] or growing:
@@ -157,7 +158,9 @@ def sample(args):
             + parent_details(rows, counts, args.proc_root)
             + '. Inspect the named parents; remove a leftover container only with its owner\'s approval. '
             'No automatic cleanup was performed.')
-        data['rearm_below'] = min(config['reset'], max(1, count // 2))
+        data['threshold_warned'] = count >= config['threshold']
+        if not data.get('active'):
+            data['rearm_below'] = min(config['reset'], max(1, count // 2))
     save(path, data)
     if data.get('pending'):
         print(data['pending'])
@@ -170,7 +173,8 @@ def main():
         'growth_window=3600, growth_min_seconds=1200, growth_increase=100. Growth '
         'requires that net rise from the oldest sample in the window over at least '
         'growth_min_seconds; require 60 <= growth_min_seconds <= growth_window <= 86400. '
-        'Re-arm below min(reset, half the warning count), minimum one.'))
+        'A growth-only warning permits one threshold escalation before re-arm below '
+        'min(reset, half the initial warning count), minimum one.'))
     parser.add_argument('--state', type=Path, default=Path(os.environ.get('FM_STATE_OVERRIDE', home / 'state')))
     parser.add_argument('--config', type=Path, default=Path(os.environ.get('FM_CONFIG_OVERRIDE', home / 'config')))
     parser.add_argument('--ack-warning', action='store_true', help='Mark a pending warning delivered after queue append succeeds')

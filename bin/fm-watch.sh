@@ -99,7 +99,8 @@
 #                          delivery-attempt, busy-deferral, and unavailable-endpoint policy
 #   check: <script>: <out> authenticated check output, always actionable
 #   check: host-zombies: <count> ...
-#                          read-only host zombie warning, once per episode;
+#                          read-only host zombie warning, once per episode plus
+#                          one threshold escalation after a growth-only warning;
 #                          bin/fm-zombie-guard.py --help owns sampling mechanics
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
