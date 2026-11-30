@@ -1,0 +1,22 @@
+[02:04:50] container fm-zombie-test-2161900 running without init; host zombies=2006; docker top parent:
+/fm-zombie-test-2161900 pid=2161943 init=<nil> status=running
+== A. container pile, Docker reachable
+[02:04:51] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005, container fm-zombie-test-2161900; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+[02:04:51] after warning: running restarts=0 zombies=2006
+== B. Docker daemon unreachable
+[02:04:51] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+== C. docker CLI hangs (2s bound)
+[02:04:54] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+[02:04:54] cycle with hung docker took 2.642952384s
+== D. truncated episode bookkeeping
+[02:04:55] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005, container fm-zombie-test-2161900; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+state/.zombie-health.json: {'threshold_warned': True, 'rearm_below': 1000, 'active': True} samples: [[1796004294, 2006]]
+== E. wake queue append fails, then recovers
+[02:04:55] watcher exit=1 stdout=[]
+/home/work/.no-mistakes/worktrees/5f69104d19ce/01M8N2HRRR4YT93SBCQDPF52SB/bin/fm-wake-lib.sh: line 2279: /tmp/fm-lab.p6gA5w/state/.wake-queue: Is a directory
+state/.zombie-health.json: {'pending': "check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005, container fm-zombie-test-2161900; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.", 'threshold_warned': True, 'rearm_below': 1000} samples: [[1796004295, 2006]]
+[02:04:56] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005, container fm-zombie-test-2161900; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+queue:
+1796004296	2	check	host-zombies	check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2161943 (leftover-health): 2005, container fm-zombie-test-2161900; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+state/.zombie-health.json: {'threshold_warned': True, 'rearm_below': 1000, 'active': True} samples: [[1796004295, 2006]]
+[02:04:58] test container removed by the test; zombies=1

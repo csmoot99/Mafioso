@@ -1,0 +1,157 @@
+[02:05:18] defaults only, config dir: []; baseline zombies=1
+== flat pile of 300 zombies for 22 minutes (must stay quiet)
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:06:21] flat minute 1: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:07:21] flat minute 2: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:08:21] flat minute 3: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:09:22] flat minute 4: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:10:22] flat minute 5: ps zombies=301 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:11:22] flat minute 6: ps zombies=301 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:12:23] flat minute 7: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:13:23] flat minute 8: ps zombies=302 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:14:23] flat minute 9: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:15:23] flat minute 10: ps zombies=301 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:16:23] flat minute 11: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:17:23] flat minute 12: ps zombies=301 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:18:23] flat minute 13: ps zombies=302 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:19:24] flat minute 14: ps zombies=302 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:20:24] flat minute 15: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:21:24] flat minute 16: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:22:24] flat minute 17: ps zombies=302 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:23:24] flat minute 18: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:24:24] flat minute 19: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:25:24] flat minute 20: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:26:24] flat minute 21: ps zombies=301 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:27:25] flat minute 22: ps zombies=301 |  | host-zombies rows=
+== steady climb of 250 zombies/hour (one every 14.4s) on top
+[02:27:25] leak starts
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:28:25] climb minute 1: ps zombies=305 |  | host-zombies rows=
+== queued row
+grep: /tmp/fm-lab.p6gA5w/state/.wake-queue: No such file or directory
+== 3 more minutes of climbing: no repeat
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:29:25] after minute 1: ps zombies=309 |  | host-zombies rows=
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:30:25] after minute 2: ps zombies=313 |  | host-zombies rows=
+  stderr: Terminated                 sleep "$POLL"
+  File "<string>", line 1
+    import json,sys;d=json.load(open(sys.argv[1]));h=d["history"];print(f"samples={len(h)} span={h[-1][0]-h[0][0]}s first={h[0][1]} latest={h[-1][1]} active={d.get(\"active\",False)}")
+                                                                                                                                                                     ^
+SyntaxError: unexpected character after line continuation character
+[02:31:26] after minute 3: ps zombies=317 |  | host-zombies rows=
+[02:31:28] cleanup; zombies=1

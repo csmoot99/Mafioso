@@ -1,0 +1,12 @@
+ok - threshold, pending delivery, once per episode and strict re-arm
+ok - 150/h warns in 40 minutes, 250/h in 24; early-growth re-arm
+ok - growth warning permits one threshold escalation after partial cleanup
+ok - flat/noisy counts stay quiet; bursty growth retains gaps; backward clock resets
+ok - cgroup container name, unavailable runtime and missing runtime
+ok - unreadable parent detail retains the measured warning
+ok - top three parent counts and vanished parent command
+ok - missing, empty and malformed input/config never alarms or re-arms
+ok - truncated and non-object bookkeeping recovers and resumes episode tracking
+ok - config validation and each growth setting changes warning behavior
+ok - real watcher queues an ordinary host warning and acknowledges its episode
+ok - watcher records rejected configuration without raising a host zombie alarm

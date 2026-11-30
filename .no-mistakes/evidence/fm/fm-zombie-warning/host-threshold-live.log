@@ -1,0 +1,78 @@
+[02:00:27] baseline host zombies=1  pid_max=4194304 config dir: []
+[02:00:31] leaker PID 2016394 holds zombies; host zombies=2006
+== 1. first supervision cycle with pile present
+[02:00:32] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2016394 (leaky-healthchk): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+== queued wake row
+1796004031	1	check	host-zombies	check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2016394 (leaky-healthchk): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+state/.zombie-health.json: {'threshold_warned': True, 'rearm_below': 1000, 'active': True} samples: [[1796004031, 2006]]
+== firstmate drains wakes (bin/fm-wake-drain.sh)
+1796004031	1	check	host-zombies	check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2016394 (leaky-healthchk): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 2031827.1796004031.3LN1Sb
+[02:00:34] after warning: leaker alive=yes zombies=2006 (no cleanup performed)
+== 2. same pile persists across watcher restarts for 150s
+  stderr: Terminated                 sleep "$POLL"
+[02:03:04] host-zombies rows before=1 after=1
+state/.zombie-health.json: {'threshold_warned': True, 'rearm_below': 1000, 'active': True} samples: [[1796004031, 2006], [1796004091, 2006], [1796004151, 2006]]
+== 3. pile removed, wait a sample, then a new pile
+[02:03:06] leaker killed; zombies=1
+[02:03:07] watcher stdout: check: rearm-resurface
+[02:03:08] watcher stdout: check: rearm-resurface
+[02:03:09] watcher stdout: check: rearm-resurface
+[02:03:11] watcher stdout: check: rearm-resurface
+[02:03:12] watcher stdout: check: rearm-resurface
+[02:03:14] watcher stdout: check: rearm-resurface
+[02:03:15] watcher stdout: check: rearm-resurface
+[02:03:17] watcher stdout: check: rearm-resurface
+[02:03:18] watcher stdout: check: rearm-resurface
+[02:03:19] watcher stdout: check: rearm-resurface
+[02:03:21] watcher stdout: check: rearm-resurface
+[02:03:22] watcher stdout: check: rearm-resurface
+[02:03:24] watcher stdout: check: rearm-resurface
+[02:03:25] watcher stdout: check: rearm-resurface
+[02:03:27] watcher stdout: check: rearm-resurface
+[02:03:28] watcher stdout: check: rearm-resurface
+[02:03:29] watcher stdout: check: rearm-resurface
+[02:03:31] watcher stdout: check: rearm-resurface
+[02:03:32] watcher stdout: check: rearm-resurface
+[02:03:34] watcher stdout: check: rearm-resurface
+[02:03:35] watcher stdout: check: rearm-resurface
+[02:03:37] watcher stdout: check: rearm-resurface
+[02:03:38] watcher stdout: check: rearm-resurface
+[02:03:40] watcher stdout: check: rearm-resurface
+[02:03:41] watcher stdout: check: rearm-resurface
+[02:03:42] watcher stdout: check: rearm-resurface
+[02:03:44] watcher stdout: check: rearm-resurface
+[02:03:45] watcher stdout: check: rearm-resurface
+[02:03:47] watcher stdout: check: rearm-resurface
+[02:03:48] watcher stdout: check: rearm-resurface
+[02:03:49] watcher stdout: check: rearm-resurface
+[02:03:51] watcher stdout: check: rearm-resurface
+[02:03:52] watcher stdout: check: rearm-resurface
+[02:03:54] watcher stdout: check: rearm-resurface
+[02:03:55] watcher stdout: check: rearm-resurface
+[02:03:57] watcher stdout: check: rearm-resurface
+[02:03:58] watcher stdout: check: rearm-resurface
+[02:03:59] watcher stdout: check: rearm-resurface
+[02:04:01] watcher stdout: check: rearm-resurface
+[02:04:02] watcher stdout: check: rearm-resurface
+[02:04:04] watcher stdout: check: rearm-resurface
+[02:04:05] watcher stdout: check: rearm-resurface
+[02:04:07] watcher stdout: check: rearm-resurface
+[02:04:08] watcher stdout: check: rearm-resurface
+[02:04:09] watcher stdout: check: rearm-resurface
+[02:04:11] watcher stdout: check: rearm-resurface
+[02:04:12] watcher stdout: check: rearm-resurface
+[02:04:14] watcher stdout: check: rearm-resurface
+[02:04:15] watcher stdout: check: rearm-resurface
+state/.zombie-health.json: {'threshold_warned': True, 'rearm_below': 1000, 'active': False} samples: [[1796004211, 1]]
+[02:04:20] second leaker PID 2128260; zombies=2006
+[02:04:21] watcher stdout: check: rearm-resurface
+[02:04:22] watcher stdout: check: rearm-resurface
+[02:04:24] watcher stdout: check: rearm-resurface
+[02:04:25] watcher stdout: check: rearm-resurface
+[02:04:27] watcher stdout: check: rearm-resurface
+[02:04:28] watcher stdout: check: rearm-resurface
+[02:04:29] watcher stdout: check: rearm-resurface
+[02:04:31] watcher stdout: check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2128260 (second-leaker): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+1796004271	2	check	host-zombies	check: host-zombies: 2006 zombie (defunct) processes, threshold reached; parent PID 2128260 (second-leaker): 2005; parent PID 901942 (codex): 1. Inspect the named parents; remove a leftover container only with its owner's approval. No automatic cleanup was performed.
+[02:04:35] cleanup; zombies=1
