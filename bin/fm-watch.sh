@@ -98,6 +98,10 @@
 #                          steering-inbox recovery; bin/fm-task-inbox-lib.sh owns
 #                          delivery-attempt, busy-deferral, and unavailable-endpoint policy
 #   check: <script>: <out> authenticated check output, always actionable
+#   check: host-zombies: <count> ...
+#                          read-only host zombie warning, once per episode plus
+#                          one threshold escalation after a growth-only warning;
+#                          bin/fm-zombie-guard.py --help owns sampling mechanics
 #   check: process-event result captured: <keys>
 #                          a durably captured process-to-event result is queued
 #                          and has not been surfaced yet; reported once per
@@ -2956,6 +2960,21 @@ while :; do
   # Liveness beacon for fm-guard.sh: a fresh mtime here means a watcher is
   # alive. Supervision scripts warn when this goes stale with tasks in flight.
   touch "$STATE/.last-watcher-beat"
+
+  # One process snapshot per minute, before any fleet wake can exit the cycle.
+  # The guard retains a pending warning until the queue append succeeds.
+  if [ "$(age_of "$STATE/.last-zombie-sample")" -ge 60 ]; then
+    touch "$STATE/.last-zombie-sample"
+    zombie_warning=$(python3 "$SCRIPT_DIR/fm-zombie-guard.py" --state "$STATE" --config "$CONFIG" 2>"$STATE/.zombie-error") || {
+      triage_log "$(cat "$STATE/.zombie-error")"
+      zombie_warning=
+    }
+    if [ -n "$zombie_warning" ]; then
+      fm_wake_append check host-zombies "$zombie_warning" || exit 1
+      python3 "$SCRIPT_DIR/fm-zombie-guard.py" --state "$STATE" --ack-warning >/dev/null 2>&1 || true
+      wake "$zombie_warning"
+    fi
+  fi
 
   # Opt-in fleet activity ledger (docs/fleet-ledger.md): pick up newly appended
   # status lines before this cycle can exit on a wake. Off costs one file test.

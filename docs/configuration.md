@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Qwen approval mode](#qwen-approval-mode-configqwen-approval-mode), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), and [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), [launch environment values](#launch-environment-values-configlaunch-env), and [worker context handoff](#worker-context-handoff-configworker-context-handoff) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), and [startup memory budget](#startup-memory-budget-configstartup-memory-budget) |
-| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), and [Calm preference](#calm-preference-configcalm) |
+| Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [zombie warning](#zombie-warning-configzombie-warning), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Per-run overrides and tuning | [Environment variables](#environment-variables) |
 
@@ -653,6 +653,34 @@ With the flag absent the wedge timer spends no fold or current-state read for it
 The flag is a home-local supervision-noise preference and is not inherited by secondmate homes, which supervise their own crew and own that trade separately.
 
 [`architecture.md`](architecture.md) owns the wait-evidence contract and which records may take the ladder away; `bin/fm-watch.sh`'s `wedge_wait_evidence` owns the exact derivation and its fail-closed boundaries.
+
+## Zombie warning (config/zombie-warning)
+
+The regular supervision cycle samples the host process table at most once per minute, before inspecting workers, without changing its existing cadence.
+The optional local, gitignored `config/zombie-warning` is a JSON object with these positive integer settings:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `threshold` | 2000 | Warn at or above this zombie count. |
+| `reset` | 1000 | Upper bound on the count below which a warning episode re-arms; must be below `threshold`. |
+| `growth_window` | 3600 | Retain samples from this many seconds, at most 86400 (one day). |
+| `growth_min_seconds` | 1200 | Minimum elapsed seconds from the oldest retained sample, at least 60 and at most `growth_window`. |
+| `growth_increase` | 100 | Minimum net increase from that oldest sample to the current count. |
+
+For example, `{"threshold":2000,"reset":1000,"growth_window":3600,"growth_min_seconds":1200,"growth_increase":100}` selects the defaults.
+With one-minute samples, the growth rule catches a steady buildup of 150 zombies per hour in 40 minutes and 250 per hour in 24 minutes, before the absolute threshold.
+Counts may plateau or fall within the window; the rule tests the net rise rather than requiring an increase at every sample.
+Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a new host zombie alarm; the supervision cycle records this error in its bounded triage log.
+Samples older than `growth_window` expire; missed samples retain recent evidence, while a backward clock or an unreadable process table resets it.
+The first warning becomes an ordinary `check: host-zombies` notification naming the top three parent PIDs, their commands and counts, and Docker container names when their cgroups and a bounded read-only runtime lookup permit it.
+The process table is read once per sample; only a warning reads those three parents' cgroups and attempts one Docker inspect, with a two-second timeout.
+An unavailable runtime or parent detail omits the container name; unreadable or malformed process input and invalid configuration withhold alarms.
+Warnings persist across supervision restarts; a growth-only warning permits one escalation when the count reaches `threshold`, so an earlier growth warning cannot hide the threshold warning.
+After a threshold warning, another episode requires a measured count below the smaller of `reset` and half the count at the initial warning (rounded down, with a minimum of one).
+This lower bound also prevents an early growth warning from re-arming while the count continues upward below `reset`.
+Unreadable, truncated or non-object episode bookkeeping is replaced by fresh measured state; a warning may repeat after such a recovery, so damaged bookkeeping cannot permanently silence the diagnostic.
+No process or container is killed, reaped, stopped, removed or pruned; any removal of a named leftover container requires its owner's approval.
+[`bin/fm-zombie-guard.py --help`](../bin/fm-zombie-guard.py) documents offline snapshot replay and the notification acknowledgement interface.
 
 ## Wedge evidence guards (config/wedge-evidence-guards)
 
