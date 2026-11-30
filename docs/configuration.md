@@ -669,12 +669,15 @@ The optional local, gitignored `config/zombie-warning` is a JSON object with the
 
 For example, `{"threshold":2000,"reset":1000,"growth_samples":6,"growth_seconds":300,"growth_increase":20}` selects the defaults.
 With one-minute samples, the growth rule catches a buildup around 250 zombies per hour in about five minutes, before the absolute threshold.
+`growth_seconds` must not exceed `60 * (growth_samples - 1)`, so the configured window can complete with ordinary one-minute samples.
+Invalid configuration reports `invalid config/zombie-warning` on diagnostic stderr and exits with code 2 without raising a host zombie alarm.
 A sample gap exceeding three minutes, a backward clock, or an unreadable process table resets growth evidence.
 The first warning becomes an ordinary `check: host-zombies` notification naming the top three parent PIDs, their commands and counts, and Docker container names when their cgroups and a bounded read-only runtime lookup permit it.
 The process table is read once per sample; only a warning reads those three parents' cgroups and attempts one Docker inspect, with a two-second timeout.
 An unavailable runtime or parent detail omits the container name; unreadable or malformed process input and invalid configuration withhold alarms.
 The warning persists across supervision restarts, and another warning requires a measured count below the smaller of `reset` and half the count at the previous warning (rounded down, with a minimum of one).
 This lower bound also prevents an early growth warning from re-arming while the count continues upward below `reset`.
+Unreadable, truncated or non-object episode bookkeeping is replaced by fresh measured state; a warning may repeat after such a recovery, so damaged bookkeeping cannot permanently silence the diagnostic.
 No process or container is killed, reaped, stopped, removed or pruned; any removal of a named leftover container requires its owner's approval.
 [`bin/fm-zombie-guard.py --help`](../bin/fm-zombie-guard.py) documents offline snapshot replay and the notification acknowledgement interface.
 

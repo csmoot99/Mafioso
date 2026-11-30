@@ -26,10 +26,14 @@ def snapshot(count, extra=''):
     table.write_text('10 1 S parent command with spaces\n' + ''.join(
         f'{i+100} 10 Z ssl_client\n' for i in range(count)) + extra)
 
-def run(now, *flags):
+def run(now, *flags, invalid_config=False):
     result = subprocess.run([sys.executable, str(guard), '--state', str(state),
         '--config', str(config), '--process-table', str(table), '--proc-root', str(proc),
         '--now', str(now), *flags], text=True, capture_output=True, env=env)
+    if invalid_config:
+        assert result.returncode == 2 and not result.stdout, result
+        assert 'invalid config/zombie-warning:' in result.stderr, result
+        return result.stderr
     assert result.returncode == 0, result.stderr
     assert not result.stderr, result.stderr
     return result.stdout.strip()
@@ -138,8 +142,28 @@ snapshot(2100)
 assert run(1180) == '', 'unreadable input must not re-arm an episode'
 for settings in ({'threshold': 'bad'}, {'reset': 3000}, {'unknown': 1}):
     reset(settings)
-    assert run(1000) == ''
+    run(1000, invalid_config=True)
 print('ok - missing, empty and malformed input/config never alarms or re-arms')
+
+for damaged in ('{"history":', '[]', 'null'):
+    reset()
+    snapshot(2000)
+    (state / '.zombie-health.json').write_text(damaged)
+    assert '2000 zombie' in run(1000)
+    assert isinstance(json.loads((state / '.zombie-health.json').read_text()), dict)
+    run(1000, '--ack-warning')
+    assert run(1060) == '', 'recovered state must latch the new episode'
+print('ok - truncated and non-object bookkeeping recovers and resumes episode tracking')
+
+for samples in range(2, 6):
+    reset({'growth_samples': samples})
+    assert 'growth_seconds' in run(1000, invalid_config=True)
+reset({'growth_samples': 2, 'growth_seconds': 60, 'growth_increase': 4})
+snapshot(30)
+assert run(1000) == ''
+snapshot(34)
+assert 'sustained growth' in run(1060)
+print('ok - impossible growth windows rejected; reachable custom window warns')
 PY
 
 # Drive the real cycle: ps is replaced only for the guard's one snapshot;

@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 
 
@@ -87,10 +88,11 @@ def sample(args):
     path = args.state / '.zombie-health.json'
     try:
         data = json.loads(path.read_text())
-        # Corrupt bookkeeping must not manufacture a count or a warning.
         if not isinstance(data, dict):
-            return
-    except FileNotFoundError:
+            data = {}
+    except (OSError, ValueError):
+        # Lost bookkeeping must not disable a host diagnostic after a crash.
+        # A fresh measured warning may repeat, but never invents a zombie count.
         data = {}
     if args.ack_warning:
         if data.get('pending'):
@@ -105,14 +107,26 @@ def sample(args):
     try:
         custom = json.loads((args.config / 'zombie-warning').read_text())
         if not isinstance(custom, dict) or custom.keys() - config.keys():
-            return
+            raise ValueError('expected an object containing only documented keys')
         config.update(custom)
     except FileNotFoundError:
         pass
+    except (OSError, ValueError) as error:
+        print(f'invalid config/zombie-warning: {error}', file=sys.stderr)
+        return 2
     if any(type(n) is not int or n <= 0 for n in config.values()):
-        return
-    if config['reset'] >= config['threshold'] or not 2 <= config['growth_samples'] <= 120:
-        return
+        error = 'all settings must be positive integers'
+    elif config['reset'] >= config['threshold']:
+        error = 'reset must be below threshold'
+    elif not 2 <= config['growth_samples'] <= 120:
+        error = 'growth_samples must be between 2 and 120'
+    elif config['growth_seconds'] > 60 * (config['growth_samples'] - 1):
+        error = 'growth_seconds must not exceed 60 * (growth_samples - 1) for one-minute samples'
+    else:
+        error = None
+    if error:
+        print(f'invalid config/zombie-warning: {error}', file=sys.stderr)
+        return 2
     now = args.now if args.now is not None else int(time.time())
     history = data.get('history', [])
     if history and now - history[-1][0] < 60 and now >= history[-1][0]:
@@ -158,6 +172,7 @@ def main():
         'config/zombie-warning: JSON positive integers threshold=2000, reset=1000, '
         'growth_samples=6, growth_seconds=300, growth_increase=20. Growth requires '
         'strict increases across all six samples over at least five minutes. '
+        'growth_seconds must be at most 60 * (growth_samples - 1). '
         'Re-arm below min(reset, half the warning count), minimum one.'))
     parser.add_argument('--state', type=Path, default=Path(os.environ.get('FM_STATE_OVERRIDE', home / 'state')))
     parser.add_argument('--config', type=Path, default=Path(os.environ.get('FM_CONFIG_OVERRIDE', home / 'config')))
@@ -167,11 +182,11 @@ def main():
     parser.add_argument('--now', type=int, help='Replay sample timestamp in epoch seconds')
     args = parser.parse_args()
     try:
-        sample(args)
+        return sample(args)
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         # Diagnostics are optional; unavailable input/config/state never alarms.
         pass
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
