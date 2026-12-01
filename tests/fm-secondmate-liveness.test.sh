@@ -634,6 +634,7 @@ EOF
   cat > "$fakebin/ssh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${FM_FAKE_SSH_LOG:?}"
+[ -z "${FM_FAKE_REMOTE_HANG:-}" ] || exec sleep 300
 [ -z "${FM_FAKE_REMOTE_REPLY:-}" ] || printf '%s\n' "$FM_FAKE_REMOTE_REPLY"
 exit "${FM_FAKE_REMOTE_RC:-0}"
 SH
@@ -702,6 +703,18 @@ test_remote_poll_probe_unreachable_preserves_route() {
   pass "poll probe: unreachable or inconclusive remote reads preserve the route"
 }
 
+test_remote_poll_probe_hang_is_bounded() {
+  local w out began elapsed
+  w=$(make_remote_probe_world probe-hang)
+  began=$(date +%s)
+  out=$(probe_remote "$w" poll FM_ON_BOUND=2 FM_FAKE_REMOTE_HANG=1)
+  elapsed=$(( $(date +%s) - began ))
+  [ "$elapsed" -le 10 ] || fail "a hanging remote held the poll probe for ${elapsed}s against a 2s bound"
+  [ "$out" = 'skipped|unknown|0|||remote host unavailable or endpoint state unknown; route preserved on lab-host' ] \
+    || fail "a remote past the bound must read like an unreachable host, got: $out"
+  pass "poll probe: a hanging remote is cut off at the bound and preserves the route"
+}
+
 test_tmux_agent_state_classifies
 test_tmux_agent_state_rejects_malformed_targets_before_probe
 test_herdr_agent_state_preserves_husk_classifier
@@ -721,5 +734,6 @@ test_sweep_skips_mate_whose_liveness_lock_is_held
 test_sweep_refuses_relaunch_on_ledger_errors
 test_remote_poll_probe_maps_states
 test_remote_poll_probe_unreachable_preserves_route
+test_remote_poll_probe_hang_is_bounded
 
 echo "# all fm-secondmate-liveness tests passed"

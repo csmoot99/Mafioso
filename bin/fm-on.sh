@@ -2,7 +2,7 @@
 # Execute one tracked Firstmate command in a configured remote secondmate home.
 #
 # Usage:
-#   fm-on.sh [--stdin] <secondmate-id|unambiguous-ssh-alias> <fm-command> [args...]
+#   fm-on.sh [--stdin] [--bounded] <secondmate-id|unambiguous-ssh-alias> <fm-command> [args...]
 #
 # Routes come only from remote records in data/secondmates.md. A record names an
 # SSH config alias, remote Firstmate code root, and remote FM_HOME. A host alias
@@ -19,6 +19,13 @@
 # instruction here. Exit 255 therefore means unavailable transport or unknown
 # remote completion and must be reconciled by the semantic caller, never
 # blindly repeated by this layer.
+#
+# --bounded holds the whole call to FM_ON_BOUND seconds (default 30, the same
+# budget fm-send gives one remote attempt). At the bound the ssh process group
+# is killed and the call exits 255, so the caller reads the same unknown remote
+# completion a transport failure gives. Supervision reads use it so a remote
+# that stops answering cannot hold a watcher cycle; a healthy read answers in
+# a few seconds.
 #
 # The SSH alias keeps normal public-key and strict host-key policy in ~/.ssh.
 # This command explicitly disables agent forwarding, forwarding setup, and
@@ -45,17 +52,21 @@ PROTOCOL=1
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 encode_base64() {
   base64 | tr -d '\n'
 }
 
 STDIN_MODE=closed
-if [ "${1:-}" = --stdin ]; then
-  STDIN_MODE=caller
-  shift
-fi
+BOUNDED=0
+while :; do
+  case "${1:-}" in
+    --stdin) STDIN_MODE=caller; shift ;;
+    --bounded) BOUNDED=1; shift ;;
+    *) break ;;
+  esac
+done
 [ "$#" -ge 2 ] || usage
 ROUTE=$1
 COMMAND=$2
@@ -119,6 +130,23 @@ SSH_ARGS=(
   -o "ServerAliveCountMax=$ALIVE_COUNT_MAX"
   -- "$HOST" fm-remote-entrypoint.sh "$PROTOCOL" "$ROOT_B64" "$HOME_B64" "$ARGV_B64"
 )
+if [ "$BOUNDED" -eq 1 ]; then
+  # shellcheck source=bin/fm-timeout-lib.sh
+  . "$SCRIPT_DIR/fm-timeout-lib.sh"
+  BOUND=${FM_ON_BOUND:-30}
+  case "$BOUND" in ''|0*|*[!0-9]*) die "FM_ON_BOUND must be a positive integer: $BOUND" ;; esac
+  rc=0
+  if [ "$STDIN_MODE" = caller ]; then
+    ( fm_exec_timed "$BOUND" 2 "$SSH_BIN" "${SSH_ARGS[@]}" ) || rc=$?
+  else
+    ( fm_exec_timed "$BOUND" 2 "$SSH_BIN" "${SSH_ARGS[@]}" ) < /dev/null || rc=$?
+  fi
+  if fm_timed_out "$rc"; then
+    printf 'error: remote command did not finish within %ss; remote completion is unknown\n' "$BOUND" >&2
+    exit 255
+  fi
+  exit "$rc"
+fi
 if [ "$STDIN_MODE" = caller ]; then
   exec "$SSH_BIN" "${SSH_ARGS[@]}"
 fi

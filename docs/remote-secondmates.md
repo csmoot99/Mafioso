@@ -43,6 +43,7 @@ Every path that provisions or launches one refuses a host that is not ready for 
 
 - On every call, it also disables agent forwarding, forwarding setup, and configured `SendEnv` patterns.
 - It arms bounded SSH dead-peer detection, so a vanished host (a reboot, a dropped link) fails within a bounded window instead of hanging indefinitely.
+- With `--bounded`, which every read made during a monitoring cycle uses, it also caps the whole call, so a host that answers but whose job worker never returns reads as unknown state, exactly like an unreachable host, instead of holding the cycle.
 
 Its [script header](../bin/fm-on.sh) owns the keepalive defaults and environment overrides.
 
@@ -120,6 +121,8 @@ A caller cancels its job instead of abandoning it when, before the job completes
 - The finalized record is cleaned up.
 
 As a result, retries never convoy behind abandoned work.
+
+A running job that no live lane supervises, or whose lane is still alive past the job's deadline plus the wait grace, is reclaimed and its command stopped, so it never holds its home's lane; [`bin/fm-remote-job-worker.sh`](../bin/fm-remote-job-worker.sh) owns that recovery.
 
 A worker stops itself once its configured code root stops being a Firstmate checkout, so a worker started from a worktree cannot outlive that worktree.
 `bin/fm-remote-job-reap-orphans.sh` clears any worker already left behind that way.

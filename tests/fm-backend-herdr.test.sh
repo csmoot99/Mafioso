@@ -3952,17 +3952,35 @@ test_capture_works_around_small_lines_bug() {
   local dir log resp fb out
   # Verified herdr v0.7.1 bug (herdr-verification-p2.md): `pane read --lines N`
   # for a small N (below the pane's viewport height) returns EMPTY, not the
-  # last N lines. The adapter must never ask herdr for a small --lines bound -
-  # it always fetches >= 200 and trims locally with tail.
+  # last N lines. An empty small read is repeated with a generous fetch (200)
+  # and trimmed locally with tail.
   dir="$TMP_ROOT/capture-small"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
-  printf 'a\nb\nc\nd\ne\n' > "$resp/1.out"
+  : > "$resp/1.out"
+  printf 'a\nb\nc\nd\ne\n' > "$resp/2.out"
   fb=$(make_herdr_fakebin "$dir")
   out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
     bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_capture default:w1:p2 2' "$ROOT" )
-  [ "$out" = $'d\ne' ] || fail "a small --lines request should still return the last N lines (trimmed locally), got '$out'"
+  [ "$out" = $'d\ne' ] || fail "an empty small read should fall back to a generous fetch trimmed locally, got '$out'"
+  assert_contains "$(cat "$log")" $'\x1f''--lines'$'\x1f''2' \
+    "capture should first ask herdr for the caller's own bound"
   assert_contains "$(cat "$log")" $'\x1f''--lines'$'\x1f''200' \
-    "capture should request a generous fetch (>=200), never the caller's small N, from herdr's own --lines flag"
-  pass "fm_backend_herdr_capture: works around the verified small-N '--lines' bug by over-fetching and trimming locally"
+    "an empty small read should be repeated with a generous fetch (>=200)"
+  pass "fm_backend_herdr_capture: works around the verified small-N '--lines' bug by re-fetching generously and trimming locally"
+}
+
+test_capture_small_read_skips_generous_fetch() {
+  local dir log resp fb out
+  # Herdr's recent read costs grow with the rows requested on a long-lived
+  # pane, so a small read that answers must not also pay for a 200-line fetch.
+  dir="$TMP_ROOT/capture-small-ok"; mkdir -p "$dir/responses"; log="$dir/log"; resp="$dir/responses"; : > "$log"
+  printf 'd\ne\n' > "$resp/1.out"
+  fb=$(make_herdr_fakebin "$dir")
+  out=$( PATH="$fb:$PATH" FM_HERDR_LOG="$log" FM_HERDR_RESPONSES="$resp" \
+    bash -c '. "$0/bin/backends/herdr.sh"; fm_backend_herdr_capture default:w1:p2 2' "$ROOT" )
+  [ "$out" = $'d\ne' ] || fail "a small read that answers should be returned as is, got '$out'"
+  assert_not_contains "$(cat "$log")" $'\x1f''--lines'$'\x1f''200' \
+    "a small read that answered must not be repeated with a 200-line fetch"
+  pass "fm_backend_herdr_capture: a small read that answers makes no generous fetch"
 }
 
 test_capture_preserves_pane_read_failure() {
@@ -6284,6 +6302,7 @@ test_parse_target
 test_normalize_key
 test_capture_calls_pane_read
 test_capture_works_around_small_lines_bug
+test_capture_small_read_skips_generous_fetch
 test_capture_preserves_pane_read_failure
 test_send_key_normalizes_and_targets_pane
 test_kill_is_best_effort

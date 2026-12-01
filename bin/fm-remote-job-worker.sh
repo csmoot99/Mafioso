@@ -20,7 +20,10 @@
 # top-level --lane process that claims one job, records itself as the claim's
 # supervisor, and runs it to publication. Shutdown stops every tracked lane and
 # its recorded command group, leaving interrupted records for the replacement
-# worker's orphan recovery.
+# worker's orphan recovery. A lane counts as finished once it is a zombie, and a
+# lane still alive past its job's deadline plus FM_REMOTE_JOB_WAIT_GRACE is
+# stopped, so its record is reclaimed as an orphan and its home's lane is
+# released rather than held behind a running record nobody supervises.
 #
 # The serving loop does not busy-poll an idle queue. After a lane starts or is
 # reaped it rescans every FM_REMOTE_JOB_POLL_SECONDS for four passes, so a home
@@ -454,9 +457,13 @@ worker_stop_recorded_execution() { # <job-dir>
     [ ! -e "$file" ] && [ ! -L "$file" ] && continue
     [ ! -L "$file" ] || return 1
     pid=$(worker_read_process_id "$file") || return 1
+    # No wait here: a recorded pid is never this process's own child (a lane
+    # is reaped by its owner before this runs), and once the recorded process
+    # is gone its pid can be reused by a live child of the serving loop, such
+    # as the heartbeat, where a wait would block every later pass while the
+    # heartbeat kept reporting the worker ready.
     worker_signal_recorded_execution "$job" "$kind" TERM "$pid"
     worker_signal_recorded_execution "$job" "$kind" KILL "$pid"
-    wait "$pid" 2>/dev/null || true
   done
   attempt=0
   while [ "$attempt" -lt 100 ]; do
@@ -485,11 +492,24 @@ worker_stop_recorded_execution() { # <job-dir>
 # recorded supervisor and group are verified stopped; a job interrupted here
 # stays running-with-a-dead-owner for the replacement worker's orphan recovery,
 # exactly as a crashed single-process worker's job did.
+# A zombie keeps its pid and start time until it is waited, so it is a lane
+# that has finished, never one that still supervises its job.
 worker_lane_identity_matches() { # <pid> <start>
-  local pid=$1 start=$2 actual_start
+  local pid=$1 start=$2 actual_start lane_state
   [ -n "$start" ] || return 1
   actual_start=$(fm_remote_job_process_start "$pid" 2>/dev/null) || return 1
-  [ "$actual_start" = "$start" ]
+  [ "$actual_start" = "$start" ] || return 1
+  lane_state=$(/bin/ps -p "$pid" -o state= 2>/dev/null) || return 1
+  [[ "$lane_state" != *Z* ]]
+}
+
+# A live lane whose job is past its execution deadline by more than the wait
+# grace has stopped enforcing that deadline itself, so it no longer supervises
+# the job and must not keep holding its home's lane.
+worker_lane_overdue() { # <job-dir> <now>
+  local deadline
+  deadline=$(fm_remote_job_read_number "$1" deadline 2>/dev/null) || return 1
+  [ "$2" -gt $((deadline + FM_REMOTE_JOB_WAIT_GRACE)) ]
 }
 
 worker_stop_active_execution() {
@@ -651,7 +671,7 @@ worker_reclaim_running_job() { # <job-dir>
     }
   done
   for file in stdout stderr; do
-    [ -f "$job/$file" ] && [ ! -L "$job/$file" ] || return 1
+    [ ! -L "$job/$file" ] || return 1
   done
   : > "$job/stdout"
   printf 'remote job worker stopped before this job completed\n' > "$job/stderr"
@@ -987,11 +1007,20 @@ worker_lane_owns_job() { # <job-dir>
 }
 
 worker_reap_finished_lanes() {
-  local i=0 count=${#WORKER_LANE_PIDS[@]} pid start
+  local i=0 count=${#WORKER_LANE_PIDS[@]} pid start now
   local live_homes=() live_pids=() live_starts=() live_jobs=()
+  [ "$count" -eq 0 ] || now=$(date +%s)
   while [ "$i" -lt "$count" ]; do
     pid=${WORKER_LANE_PIDS[$i]}
     start=${WORKER_LANE_STARTS[$i]}
+    if worker_lane_identity_matches "$pid" "$start" &&
+      worker_lane_overdue "${WORKER_LANE_JOBS[$i]}" "$now"; then
+      # Stop the overdue lane; the next pass reclaims its still-running record
+      # and stops the recorded command group like any orphan.
+      worker_error "lane for ${WORKER_LANE_JOBS[$i]##*/} outlived its deadline; stopping it"
+      kill -TERM "$pid" 2>/dev/null || true
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
     if worker_lane_identity_matches "$pid" "$start"; then
       live_homes+=("${WORKER_LANE_HOMES[$i]}")
       live_pids+=("$pid")

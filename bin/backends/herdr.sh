@@ -3216,16 +3216,23 @@ fm_backend_herdr_send_key() {  # <target> <key>
 # broke exactly the small bounded reads this adapter relies on most (the peek
 # and watch tails, the rendered busy-footer read, and the shared inbox
 # pending-line read; the adapter's own composer reads now take the viewport
-# instead, so they need no line count at all). Workaround:
-# always request a generous fetch far above any realistic viewport height, then
-# trim to the caller's requested bound ourselves with `tail`.
+# instead, so they need no line count at all). Workaround: ask for the caller's
+# own bound first and, only when that read comes back empty, repeat it with a
+# generous fetch far above any realistic viewport height, then trim to the
+# caller's bound ourselves with `tail`. Asking for 200 lines up front is not
+# free: Herdr 0.8.0 spends about 40 ms per scrollback row on a long-lived pane
+# (measured 2026-12-01: 0.85 s for 24 rows, 1.7 s for 40, 8.5 s for 200), so an
+# unconditional 200-line fetch made every small read on such a pane cost 8.5 s.
 fm_backend_herdr_capture() {  # <target> <lines>
   fm_backend_herdr_target_ready "$1" || return 1
   local lines=${2:-200} fetch out
   case "$lines" in ''|*[!0-9]*) lines=200 ;; esac
   fetch=$lines
-  case "$fetch" in ''|*[!0-9]*) fetch=200 ;; *) [ "$fetch" -ge 200 ] || fetch=200 ;; esac
+  [ "$fetch" -ge 1 ] || fetch=1
   out=$(fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane read "$FM_BACKEND_HERDR_PANE" --source recent --lines "$fetch" 2>/dev/null) || return 1
+  if [ -z "$out" ] && [ "$fetch" -lt 200 ]; then
+    out=$(fm_backend_herdr_cli "$FM_BACKEND_HERDR_SESSION" pane read "$FM_BACKEND_HERDR_PANE" --source recent --lines 200 2>/dev/null) || return 1
+  fi
   printf '%s' "$out" | tail -n "$lines"
 }
 

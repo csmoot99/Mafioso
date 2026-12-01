@@ -3360,6 +3360,7 @@ EOF
   cat > "$d/fakebin/fake-ssh" <<'SH'
 #!/usr/bin/env bash
 cat > /dev/null
+[ -z "${FM_FAKE_SSH_HANG:-}" ] || exec sleep 300
 [ -z "${FM_FAKE_REMOTE_STATE_OUT:-}" ] || printf '%s\n' "$FM_FAKE_REMOTE_STATE_OUT"
 exit "${FM_FAKE_SSH_RC:-0}"
 SH
@@ -3414,6 +3415,22 @@ test_remote_unreachable_is_unknown_remote_not_dead() {
   assert_not_contains "$out" "worktree gone" "an unreachable remote must never read as torn down"
   assert_not_contains "$out" "backend target gone" "an unreachable remote must never read as a dead target"
   pass "fm-crew-state remote: an unreachable host reads unknown-remote, never gone or dead"
+}
+
+test_remote_hang_is_bounded_unknown_remote() {
+  reset_fakes
+  local d out rc began elapsed
+  d=$(setup_remote_case remote-hang)
+  make_fakebin "$d" >/dev/null
+  printf 'working: refactoring the quota adapter\n' > "$d/state/rsm.status"
+  began=$(date +%s)
+  out=$(FM_ON_BOUND=2 FM_FAKE_SSH_HANG=1 run_remote_crew_state "$d" rsm); rc=$?
+  elapsed=$(( $(date +%s) - began ))
+  expect_code 0 "$rc" "a hanging remote exits 0"
+  [ "$elapsed" -le 10 ] || fail "a hanging remote held fm-crew-state for ${elapsed}s against a 2s bound"
+  assert_contains "$out" "unknown-remote" "a remote past the bound must read unknown-remote, like a transport failure"
+  assert_contains "$out" "not proof of death" "a remote past the bound must not read as dead"
+  pass "fm-crew-state remote: a hanging remote is cut off at the bound and reads unknown-remote"
 }
 
 test_remote_dead_reports_remote_verdict() {
@@ -5868,6 +5885,7 @@ test_torn_down_worktree
 test_remote_alive_with_log_uses_status_log
 test_remote_alive_idle_is_healthy_not_gone
 test_remote_unreachable_is_unknown_remote_not_dead
+test_remote_hang_is_bounded_unknown_remote
 test_remote_dead_reports_remote_verdict
 test_missing_meta
 test_mismatched_state_override_is_ignored
