@@ -2646,6 +2646,44 @@ EOF
   pass "Underway rows carry a structured stage, and a data/<id>/parts record becomes the part list"
 }
 
+# Every recorded feature's parts accumulate across data/; past the exec argument
+# limit (Linux 128 KiB per argument, macOS 1 MiB in total) they must still project.
+test_recorded_parts_survive_past_the_argument_limit() {
+  local home fakebin json n=0 bytes
+  home=$(make_home many-parts)
+  mkdir -p "$home/projects/main-wt" "$home/data/feat"
+  cat > "$home/data/backlog.md" <<'EOF'
+## In flight
+- [ ] feat - A two part feature (repo: firstmate) (kind: ship) (since 2026-07-09)
+
+## Queued
+
+## Done
+EOF
+  fm_write_meta "$home/state/feat.meta" \
+    "window=firstmate:fm-feat" "worktree=$home/projects/main-wt" "project=firstmate" \
+    "harness=claude" "kind=ship" "mode=no-mistakes"
+  record_claude_state "$home/state" feat busy
+  printf 'working: building\n' > "$home/state/feat.status"
+  printf 'part Source model\npart Poll and confirm\nmerged https://github.com/o/r/pull/1\n' > "$home/data/feat/parts"
+  # Older features sort after feat, and each file stays under the per-file read cap.
+  while [ "$n" -lt 20 ]; do
+    n=$((n + 1))
+    mkdir -p "$home/data/zz-old-$n"
+    awk -v n="$n" 'BEGIN { for (i = 1; i <= 1400; i++) printf "merged https://github.com/o/old-%02d/pull/%06d\n", n, i }' \
+      > "$home/data/zz-old-$n/parts"
+  done
+  bytes=$(cat "$home"/data/zz-old-*/parts | wc -c | tr -d ' ')
+  [ "$bytes" -gt 1048576 ] || fail "recorded parts fixture is too small to exceed the argument limit: $bytes bytes"
+
+  fakebin=$(make_fakebin "$home")
+  json=$(run "$home" "$fakebin" --json) || fail 'bearings failed on many recorded parts'
+  printf '%s' "$json" | jq -e '[.parts[] | [.id, .n, .label, .state]] == [
+      ["feat", 1, "Source model", "merged"], ["feat", 2, "Poll and confirm", "current"]]' >/dev/null \
+    || fail "recorded parts were lost past the argument limit: $json"
+  pass "recorded parts still project when every feature's parts together exceed the argument limit"
+}
+
 test_underway_markers_keep_the_reached_fill_and_a_merged_pr_restarts_the_part() {
   local home fakebin json id n
   home=$(make_home underway-markers)
@@ -3740,6 +3778,7 @@ test_nameless_legacy_summary_uses_its_durable_identifier
 test_newest_filed_gates_are_selected_before_snapshot_bounds
 test_underway_and_gate_rows_carry_the_durable_name_and_filed_date
 test_underway_rows_carry_a_stage_and_the_recorded_parts
+test_recorded_parts_survive_past_the_argument_limit
 test_underway_markers_keep_the_reached_fill_and_a_merged_pr_restarts_the_part
 test_a_green_run_awaiting_screens_keeps_its_ready_fill
 test_underway_check_progress_reads_only_structured_sources

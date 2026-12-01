@@ -608,26 +608,26 @@ esac
 # It is read as plain structured lines, never inferred from prose, and only
 # for main-home tasks. Absent, unreadable or oversized files mean the task
 # shows no parts, exactly as before.
-PARTS='{"rows":[],"merged":{}}'
+# Each file's projection streams into one slurp rather than riding an argv
+# element: the parts of every recorded feature accumulate past the ~128KB
+# per-argument exec cap, and an E2BIG there would drop every task's parts.
 FM_DATA_DIR=$(printf '%s' "$SNAP" | jq -r '.fm_home + "/data"')
-for parts_file in "$FM_DATA_DIR"/*/parts; do
+PARTS=$(for parts_file in "$FM_DATA_DIR"/*/parts; do
   [ -f "$parts_file" ] && [ ! -L "$parts_file" ] || continue
   parts_id=${parts_file%/parts}
   parts_id=${parts_id##*/}
-  PARTS=$(head -c 65536 "$parts_file" | jq -R -s --arg id "$parts_id" --argjson acc "$PARTS" '
+  head -c 65536 "$parts_file" | jq -R -s -c --arg id "$parts_id" '
     split("\n") as $lines
     | [$lines[] | select(startswith("part ")) | .[5:] | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | select(length > 0)
        | if length > 70 then .[:69] + "…" else . end][:40] as $labels
     | [$lines[] | select(test("^merged https://[^ ]+$")) | .[7:]] as $urls
     | ($urls | length) as $merged
-    | $acc
-    | .merged[$id] = $urls
-    | .rows += [$labels | to_entries[]
+    | {merged:{($id):$urls},
+       rows:[$labels | to_entries[]
         | {id:$id, n:(.key + 1), label:.value,
            state:(if (.key + 1) <= $merged then "merged"
-                  elif (.key + 1) == ($merged + 1) then "current" else "pending" end)}]
-  ') || PARTS='{"rows":[],"merged":{}}'
-done
+                  elif (.key + 1) == ($merged + 1) then "current" else "pending" end)}]}'
+done | jq -s -c '{rows:map(.rows[]), merged:(map(.merged) | add // {})}') || PARTS='{"rows":[],"merged":{}}'
 
 # --- check progress (optional, structured) --------------------------------
 # The header owns the checks contract. The optional reader can fail or time out
@@ -645,7 +645,7 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 MODEL=$(printf '%s' "$SNAP" | jq \
-  --argjson parts "$PARTS" \
+  --slurpfile parts <(printf '%s' "$PARTS") \
   --argjson checks "$CHECKS" \
   --arg home "$HOME_LABEL" \
   --arg now "$NOW" \
@@ -705,7 +705,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
     | (.current_state.detail // "") as $detail
     | (.hints // {}) as $h
     | (((.paths.status_log.last_event.raw // "") | test("^paused[^:]*\\[key=[^] ]*-screens\\]")) and $st != "working") as $screens
-    | ((.pr.source == "meta") and (.pr.url as $url | ($parts.merged[.id] // []) | index($url) != null)) as $pr_merged
+    | ((.pr.source == "meta") and (.pr.url as $url | ($parts[0].merged[.id] // []) | index($url) != null)) as $pr_merged
     | (if $st == "done" then "ready"
        elif $src == "run-step" then (if ($detail | test("^(parked at )?ci\\b")) then "checks" else "validating" end)
        else null end) as $step
@@ -966,7 +966,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
            captain:[$measured[] as $h | $h.captain[]? | . + {owner:$h.owner}]}),
       in_flight: (if $all_in_flight == 1 then $in_flight_all else $in_flight_all[:$in_flight_n] end),
       parts: ((if $all_in_flight == 1 then $in_flight_all else $in_flight_all[:$in_flight_n] end) as $shown
-              | [$parts.rows[] | select(.id as $id | $shown | any(.id == $id))]),
+              | [$parts[0].rows[] | select(.id as $id | $shown | any(.id == $id))]),
       checks: [(if $all_in_flight == 1 then $in_flight_all else $in_flight_all[:$in_flight_n] end)[]
                | .id as $id | $checks[$id] // empty | {id:$id} + .],
       secondmates: (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end),
