@@ -15,6 +15,10 @@
 #   T6: a non-payload fm-on call with an OPEN stdin pipe completes instead of
 #       wedging staging, and a payload caller with --stdin still delivers its
 #       bytes through the worker.
+#   A running record no lane owns, including one its caller cancelled and one
+#   whose recorded supervisor pid now names a live child of the serving loop,
+#   is reclaimed without blocking other homes, and a lane alive past its
+#   deadline plus the wait grace is stopped so its home's lane is released.
 #   Stage litter older than the reap age does not survive a worker pass while
 #   fresh staging does.
 set -u
@@ -413,6 +417,93 @@ fm_on --stdin ios fm-stdin-probe.sh < "$TMP_ROOT/payload" > "$TMP_ROOT/payload-o
 assert_grep 'stdin=payload byte one' "$TMP_ROOT/payload-out" "--stdin did not deliver the payload"
 assert_grep 'stdin=payload byte two' "$TMP_ROOT/payload-out" "--stdin lost part of the payload"
 pass "--stdin still delivers a payload caller's bytes"
+
+# Orphan recovery: a running record no lane owns - its caller cancelled it,
+# its claim owner is dead, and its recorded supervisor pid has since been
+# reused by a live child of the serving loop (here home A's lane) - is
+# reclaimed without the serving loop blocking on that unrelated child, so
+# home B's next job runs while home A's lane is still busy.
+LONG_A_START="$TMP_ROOT/orphan-reuse-a-start"
+LONG_A_FINISH="$TMP_ROOT/orphan-reuse-a-finish"
+fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_A" \
+  fm-two-phase-job.sh "$LONG_A_START" "$LONG_A_FINISH" 8 < /dev/null > /dev/null
+LONG_A=$FM_REMOTE_JOB_ID
+wait_for_state "$LONG_A" running || fail "the pid-reuse fixture's home A job did not begin running"
+for _ in $(seq 1 100); do
+  [ -s "$STATE_ROOT/jobs/$LONG_A/.claim/supervisor" ] && break
+  sleep 0.05
+done
+LANE_A_PID=$(cat "$STATE_ROOT/jobs/$LONG_A/.claim/supervisor") \
+  || fail "home A's lane did not record itself as its claim's supervisor"
+fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_B" \
+  fm-touch-job.sh "$TMP_ROOT/orphan-reuse-first" < /dev/null > /dev/null
+ORPHAN=$FM_REMOTE_JOB_ID
+wait_for_state "$ORPHAN" 'done' || fail "the orphan fixture's job never completed"
+ORPHAN_DIR="$STATE_ROOT/jobs/$ORPHAN"
+sh -c 'exit 0' &
+DEAD_OWNER=$!
+wait "$DEAD_OWNER" 2>/dev/null || true
+rm -rf -- "$ORPHAN_DIR/.claim"
+mkdir -m 700 "$ORPHAN_DIR/.claim"
+printf '%s\n' "$DEAD_OWNER" > "$ORPHAN_DIR/.claim/owner"
+printf 'Thu Jan  1 00:00:00 1970\n' > "$ORPHAN_DIR/.claim/owner_start"
+printf '%s\n' "$LANE_A_PID" > "$ORPHAN_DIR/.claim/supervisor"
+printf 'Thu Jan  1 00:00:00 1970\n' > "$ORPHAN_DIR/.claim/supervisor_start"
+: > "$ORPHAN_DIR/cancel"
+fm_remote_job_write_state "$ORPHAN_DIR" running || fail "could not mark the orphan fixture running"
+NEXT_B_EFFECT="$TMP_ROOT/orphan-reuse-next"
+fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_B" \
+  fm-touch-job.sh "$NEXT_B_EFFECT" < /dev/null > /dev/null
+NEXT_B=$FM_REMOTE_JOB_ID
+NEXT_B_BEGAN=$(date +%s)
+fm_remote_job_wait "$ACCOUNT_HOME" "$NEXT_B" || fail "$FM_REMOTE_JOB_ERROR"
+NEXT_B_ELAPSED=$(( $(date +%s) - NEXT_B_BEGAN ))
+[ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || fail "home B's job behind the orphan did not complete"
+[ "$NEXT_B_ELAPSED" -le 3 ] \
+  || fail "home B's job waited ${NEXT_B_ELAPSED}s while the serving loop handled the orphan"
+[ "$(job_state "$LONG_A")" = running ] \
+  || fail "home A's job should still be running when home B's job completes"
+assert_present "$NEXT_B_EFFECT" "home B's job behind the orphan did not run"
+for _ in $(seq 1 100); do
+  [ ! -d "$ORPHAN_DIR" ] && break
+  sleep 0.05
+done
+[ ! -d "$ORPHAN_DIR" ] || fail "the cancelled orphan was not reclaimed (state: $(job_state "$ORPHAN"))"
+kill -0 "$LANE_A_PID" 2>/dev/null || fail "reclaiming the orphan signalled the live lane that reused its pid"
+fm_remote_job_reap "$ACCOUNT_HOME" "$NEXT_B" || true
+fm_remote_job_wait "$ACCOUNT_HOME" "$LONG_A" || fail "$FM_REMOTE_JOB_ERROR"
+[ "$FM_REMOTE_JOB_EXIT" -eq 0 ] || fail "home A's job was disturbed by the orphan's reclaim"
+fm_remote_job_reap "$ACCOUNT_HOME" "$LONG_A" || true
+pass "a cancelled orphan whose supervisor pid was reused never blocks the serving loop"
+
+# A lane still alive past its job's deadline plus the wait grace no longer
+# supervises the job: the worker stops it, reclaims the record, and stops the
+# command's process group instead of leaving the home's lane held.
+OVERDUE_START="$TMP_ROOT/overdue-start"
+OVERDUE_FINISH="$TMP_ROOT/overdue-finish"
+fm_remote_job_stage "$ACCOUNT_HOME" "$REMOTE_ROOT" "$HOME_B" \
+  fm-two-phase-job.sh "$OVERDUE_START" "$OVERDUE_FINISH" 12 < /dev/null > /dev/null
+OVERDUE=$FM_REMOTE_JOB_ID
+wait_for_state "$OVERDUE" running || fail "the overdue fixture did not begin running"
+for _ in $(seq 1 100); do
+  [ -f "$OVERDUE_START" ] && break
+  sleep 0.05
+done
+assert_present "$OVERDUE_START" "the overdue fixture's command never started"
+fm_remote_job_write_number "$STATE_ROOT/jobs/$OVERDUE" deadline \
+  "$(( $(date +%s) - FM_REMOTE_JOB_WAIT_GRACE - 5 ))" || fail "could not expire the overdue fixture"
+OVERDUE_BEGAN=$(date +%s)
+fm_remote_job_wait "$ACCOUNT_HOME" "$OVERDUE" || fail "$FM_REMOTE_JOB_ERROR"
+OVERDUE_ELAPSED=$(( $(date +%s) - OVERDUE_BEGAN ))
+[ "$OVERDUE_ELAPSED" -le 5 ] || fail "the overdue lane held its record for ${OVERDUE_ELAPSED}s"
+[ "$FM_REMOTE_JOB_EXIT" -eq 125 ] || fail "an overdue lane's record should publish unknown completion, got $FM_REMOTE_JOB_EXIT"
+fm_remote_job_reap "$ACCOUNT_HOME" "$OVERDUE" || true
+assert_grep 'outlived its deadline' "$TMP_ROOT/worker.err" "the worker did not report stopping the overdue lane"
+fm_on build fm-touch-job.sh "$TMP_ROOT/overdue-next" > /dev/null 2>&1 \
+  || fail "home B's lane stayed held after the overdue lane was stopped"
+sleep 1
+assert_absent "$OVERDUE_FINISH" "the overdue lane's command group ran to completion"
+pass "a lane alive past its deadline is stopped and its home's lane released"
 
 # Stage litter: an abandoned .stage.* older than the reap age does not survive
 # a worker pass, while staging owned by this live process is left alone even if

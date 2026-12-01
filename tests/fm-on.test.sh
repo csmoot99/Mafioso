@@ -102,6 +102,14 @@ shift 2
 [ "$entry" = fm-remote-entrypoint.sh ] || exit 92
 case "${FM_FAKE_SSH_MODE:-normal}" in
   unreachable) exit 255 ;;
+  hang)
+    # A remote that never answers: the stand-in and its child both record
+    # their pids so the test can prove the bound killed the whole group.
+    sleep 300 &
+    printf '%s\n%s\n' "$$" "$!" > "$FM_FAKE_SSH_HANG_PIDS"
+    wait
+    exit 0
+    ;;
   ambiguous)
     "$FM_FAKE_REMOTE_ENTRYPOINT" "$@"
     exit 255
@@ -544,5 +552,37 @@ set -e
 [ "$(cat "$SSH_COUNT")" -eq 1 ] || fail "ambiguous completion was retried"
 [ "$(grep -c mutation "$REMOTE_HOME/mutations")" -eq 1 ] || fail "ambiguous mutation did not execute exactly once"
 pass "unreachable and ambiguous transport failures are surfaced without retry"
+
+# --bounded: a remote that never answers is cut off at FM_ON_BOUND with the
+# transport's own unknown-completion status, its whole ssh process group is
+# killed, and a responsive remote keeps its output and exit status.
+HANG_PIDS="$TMP_ROOT/hang.pids"
+: > "$HANG_PIDS"
+began=$(date +%s)
+set +e
+FM_ON_BOUND=2 FM_FAKE_SSH_MODE=hang FM_FAKE_SSH_HANG_PIDS="$HANG_PIDS" \
+  fm_on --bounded ios fm-probe-two.sh > "$TMP_ROOT/hang.out" 2> "$TMP_ROOT/hang.err"
+rc=$?
+set -e
+elapsed=$(( $(date +%s) - began ))
+[ "$rc" -eq 255 ] || fail "a bounded call past its bound must exit 255 like a transport failure (got $rc)"
+[ "$elapsed" -le 8 ] || fail "a bounded call to a hanging remote took ${elapsed}s against a 2s bound"
+assert_grep 'did not finish within 2s' "$TMP_ROOT/hang.err" "a bounded timeout must say the remote completion is unknown"
+[ -s "$HANG_PIDS" ] || fail "the hanging stand-in never started"
+for _ in $(seq 1 40); do
+  alive=0
+  while IFS= read -r pid; do kill -0 "$pid" 2>/dev/null && alive=1; done < "$HANG_PIDS"
+  [ "$alive" -eq 0 ] && break
+  sleep 0.1
+done
+[ "$alive" -eq 0 ] || fail "the bound left part of the ssh process group running"
+out=$(FM_ON_BOUND=20 fm_on --bounded ios fm-probe-two.sh)
+assert_contains "$out" "home=$REMOTE_HOME" "a responsive bounded call lost its remote output"
+set +e
+FM_ON_BOUND=20 fm_on --bounded ios fm-probe-one.sh "$REMOTE_HOME/argv-bounded.bin" 7 > /dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 7 ] || fail "a responsive bounded call did not preserve the remote exit status (got $rc)"
+pass "--bounded cuts off a hanging remote with status 255 and keeps responsive results"
 
 echo "ALL TESTS PASSED"
