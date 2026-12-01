@@ -1,0 +1,39 @@
+== A: fresh pane, 1 prompt line
+fresh N=2 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.03s
+fresh N=5 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.03s
+fresh N=10 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+fresh N=24 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+fresh N=40 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+fresh N=200 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+== B: 3 lines of output, blank rows below
+sparse N=2 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+sparse N=5 base_lines=5 target_lines=5 same base_t=0.02s target_t=0.02s
+sparse N=10 base_lines=7 target_lines=7 same base_t=0.02s target_t=0.03s
+sparse N=24 base_lines=7 target_lines=7 same base_t=0.02s target_t=0.02s
+sparse N=40 base_lines=7 target_lines=7 same base_t=0.02s target_t=0.02s
+sparse N=200 base_lines=7 target_lines=7 same base_t=0.02s target_t=0.02s
+--- target N=10 content:
+/tmp$
+M-bM-^]M-/ echo one; echo two; echo three$
+one$
+two$
+three$
+/tmp$
+M-bM-^]M-/== C: after 600 lines scrollback
+long N=2 base_lines=2 target_lines=2 same base_t=0.02s target_t=0.02s
+long N=5 base_lines=5 target_lines=5 same base_t=0.02s target_t=0.02s
+long N=10 base_lines=10 target_lines=10 same base_t=0.02s target_t=0.02s
+long N=24 base_lines=24 target_lines=24 same base_t=0.02s target_t=0.02s
+long N=40 base_lines=40 target_lines=40 same base_t=0.02s target_t=0.02s
+long N=200 base_lines=200 target_lines=200 same base_t=0.02s target_t=0.02s
+--- target N=10:
+593
+594
+595
+596
+597
+598
+599
+600
+/tmp
+❯

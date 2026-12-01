@@ -1,0 +1,7 @@
+[14:13:30] worker up: 2990136 warm=ran
+[14:13:31] long job job-hyTfl3 running under lane pid 2991701 (state: running)
+[14:13:31] lane 2991701 SIGSTOPped, deadline 1796152419 now 1796152411
+remote job worker stopped before this job completed
+[14:13:45] next same-home command: rc=0 after 14s ran=yes
+[14:13:48] long job finish marker present: no; leftover 'sleep 40' procs: 0
+RESULT target-overdue overdue rc=0 elapsed=14s ran=yes

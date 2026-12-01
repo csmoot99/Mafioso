@@ -1,0 +1,1 @@
+rc=0 elapsed=3s out=[state: unknown · source: remote-endpoint · unknown-remote: lab-host unreachable or endpoint unreadable (not proof of death)] leftover_ssh_sleep=0
