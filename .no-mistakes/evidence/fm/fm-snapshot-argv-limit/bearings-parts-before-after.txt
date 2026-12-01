@@ -1,0 +1,25 @@
+== base small
+[["delivery",1,"Source model","merged"],["delivery",2,"Poll and confirm","current"]]
+== base many
+[]
+<tmp>/base/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/base/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/base/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/base/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/base/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+== base edge
+[["delivery",1,"Source model","merged"],["delivery",2,"Poll and confirm","current"]]
+head: cannot open '<tmp>/p-base-edge/data/locked/parts' for reading: Permission denied
+== new small
+[["delivery",1,"Source model","merged"],["delivery",2,"Poll and confirm","current"]]
+== new many
+[["delivery",1,"Source model","merged"],["delivery",2,"Poll and confirm","current"]]
+== new edge
+[["delivery",1,"Source model","merged"],["delivery",2,"Poll and confirm","current"]]
+head: cannot open '<tmp>/p-new-edge/data/locked/parts' for reading: Permission denied
+
+== fixed code, text view, 'many' home
+parts[2]{id,n,label,state}:
+  delivery,1,Source model,merged
+  delivery,2,Poll and confirm,current
+checks: []

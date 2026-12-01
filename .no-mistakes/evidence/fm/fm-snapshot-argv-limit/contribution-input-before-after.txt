@@ -1,0 +1,30 @@
+# fm-fleet-snapshot.sh --contribution-input, Argument-list boundary and link adoption
+== base rows=600 stdout_bytes=0 records=
+<tmp>/base/bin/fm-fleet-snapshot.sh: line 1997: ~/.local/bin/jq: Argument list too long
+== base rows=6000 stdout_bytes=0 records=
+<tmp>/base/bin/fm-fleet-snapshot.sh: line 1997: ~/.local/bin/jq: Argument list too long
+== new rows=600 stdout_bytes=696038 records=601
+== new rows=6000 stdout_bytes=6954241 records=6001
+
+== boundary (compact backlog JSON bytes vs 131072 per-argument limit)
+rows=165 bytes=127982 base=ok fixed_records=166
+rows=168 bytes=130295 base=ok fixed_records=169
+rows=171 bytes=132608 base=E2BIG fixed_records=172
+rows=174 bytes=134921 base=E2BIG fixed_records=175
+rows=190 bytes=147257 base=E2BIG fixed_records=191
+
+== base: PR linked only from a 6001-row backlog; arm --if-owned then poll (gh is an offline stub that logs calls and exits 1)
+<tmp>/base/bin/fm-fleet-snapshot.sh: line 1997: ~/.local/bin/jq: Argument list too long
+<tmp>/base/bin/fm-fleet-snapshot.sh: line 1997: ~/.local/bin/jq: Argument list too long
+shim: absent
+record: none
+
+== new: PR linked only from a 6001-row backlog; arm --if-owned then poll (gh is an offline stub that logs calls and exits 1)
+registered: state/contributions.check.sh
+contributions: observation unavailable for https://github.com/o/r/pull/8
+shim: present
+record: {"url":"https://github.com/o/r/pull/8","error":"forge observation unavailable or changed during read"}
+
+== fixed code, output to /dev/full
+jq: error: writing output failed: No space left on device
+fm-fleet-snapshot: contribution input failed

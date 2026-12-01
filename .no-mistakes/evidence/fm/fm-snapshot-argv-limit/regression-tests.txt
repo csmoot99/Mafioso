@@ -1,0 +1,15 @@
+== new tests on f434425
+<tmp>/t-contrib.log:ok - a backlog larger than the argument limit still reaches the contribution read
+<tmp>/t-bear.log:ok - recorded parts still project when every feature's parts together exceed the argument limit
+== same tests on base code 8d4a840
+<tmp>/red-c.log:<tmp>/redbase/bin/fm-fleet-snapshot.sh: line 1997: ~/.local/bin/jq: Argument list too long
+<tmp>/red-c.log:not ok - contribution input lost backlog records on a large backlog
+<tmp>/red-c.log:not ok - 1 contribution regressions
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 629: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:<tmp>/redbase/bin/fm-bearings-snapshot.sh: line 1030: ~/.local/bin/jq: Argument list too long
+<tmp>/red-b.log:not ok - bearings failed on many recorded parts
