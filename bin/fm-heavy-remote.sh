@@ -45,8 +45,11 @@
 # local fallback; busy/unreachable/earlier-running admission returns to the caller
 # for remote-only retry, while genuine preparation refusals reject.
 # --output-dir is packed after execution; the client verifies its bounded archive and extracts regular files into a new --output-to directory
-# strictly inside --output-root. The entry point supplies that task data root;
-# callers must use bin/fm-heavy.sh, which owns output argument validation.
+# strictly inside --output-root. It returns for pass and failed outcomes; an output
+# problem rejects a pass but only warns on a failure, which keeps its own status.
+# Timeout (including mid-run), cancelled, lost, unknown and never-started jobs
+# return none. The entry point supplies that task data root; callers must use
+# bin/fm-heavy.sh, which owns output argument validation.
 #
 # No project command started: when the host is unreachable or busy, a snapshot cannot be
 # created (snapshot-failed), an earlier job is still running there or the host
@@ -251,8 +254,20 @@ result_outcome() {
   jq -r 'if .outcome == "exited" then (if .exit_code == 0 then "pass" else "failed" end) else .outcome end' "$jdir/result.json"
 }
 collect_output() {
+  local rc outcome
+  outcome=$(result_outcome)
+  [ -n "$output_dir" ] && { [ "$outcome" = pass ] || [ "$outcome" = failed ]; } || return 0
+  collect_output_checked
+  rc=$?
+  # A failed command keeps its own outcome; an output problem only warns.
+  if [ "$outcome" = failed ] && [ "$rc" -eq 1 ]; then
+    echo "fm-heavy-remote: no output returned for the failed command" >&2
+    rc=0
+  fi
+  return "$rc"
+}
+collect_output_checked() {
   local n=0 rc
-  [ -n "$output_dir" ] && [ "$(result_outcome)" = pass ] || return 0
   jq -e --arg dir "$output_dir" '.output.directory == $dir and .output.error == null
     and (.artifacts["output.tar"] | type) == "object"' "$jdir/result.json" >/dev/null \
     || { echo "output return failed: $(jq -r '.output.error // "missing output record"' "$jdir/result.json")" >&2; return 1; }

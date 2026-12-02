@@ -1329,8 +1329,9 @@ command truck-pos native -- xcodebuild -sdk iphonesimulator -scheme Register bui
 For a matching native approval, use `--output-dir <relative-job-directory> --output-to <absolute-local-directory>` with `--remote --task <id>` to bring pictures or other regular output files back into a new directory under the invoking home's `data/<id>/`.
 The [entry point's help](../bin/fm-heavy.sh) owns output path requirements and the fixed file and size caps; the [runner's header](../bin/fm-heavy-remote-runner.py) owns archive verification and extraction.
 The job result records output counts, bytes, archive checksum and any packaging error.
+Output also returns when the command ran and exited non-zero, so a failed run keeps its pictures; the run keeps its failed outcome and exit code, and missing or invalid output then only adds a warning.
 Missing or invalid output rejects a command that passed.
-Failed or timed-out commands retain their own outcome and exit code and return no output.
+Timed-out commands, including one killed mid-run at the timeout, and runs that never started (refused, unapproved, unreachable) return no output.
 Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
 The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.

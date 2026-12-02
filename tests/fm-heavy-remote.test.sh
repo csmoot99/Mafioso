@@ -2204,13 +2204,15 @@ test_remote_only_queue_timeout() {
   pass "fm-heavy: remote-only admission timeout is bounded and distinguishable from rejection or command timeout"
 }
 
-test_failed_commands_return_no_output() {
-  local scenario body code outcome result job
-  for scenario in failed timeout invalid; do
+test_failed_command_output() {
+  local scenario body code outcome result job returned
+  for scenario in failed invalid missing timeout; do
+    returned=
     case "$scenario" in
-      failed) body='mkdir pictures; echo failed > pictures/error.png; exit 9'; code=9; outcome=failed ;;
-      timeout) body='mkdir pictures; echo timeout > pictures/error.png; sleep 30'; code=124; outcome=timeout ;;
+      failed) body='mkdir pictures; echo failed > pictures/error.png; exit 9'; code=9; outcome=failed; returned=1 ;;
       invalid) body='mkdir pictures; ln -s /etc/passwd pictures/link; exit 9'; code=9; outcome=failed ;;
+      missing) body='exit 9'; code=9; outcome=failed ;;
+      timeout) body='mkdir pictures; echo timeout > pictures/error.png; sleep 30'; code=124; outcome=timeout ;;
     esac
     setup "output-error-$scenario" "$body" 1
     native_approval
@@ -2218,8 +2220,15 @@ test_failed_commands_return_no_output() {
     expect_code "$code" "$?" "failed command keeps its $scenario result"
     expect_record ".outcome == \"$outcome\" and .exit == $code and .entry_kind == \"execution\" and .command_exit != null" "failure retains command evidence"
     result=$HOME_FM/state/heavy-remote/$(last_record | jq -r .job)/result.json
-    jq -e '.output == null and .artifacts["output.tar"] == null' "$result" >/dev/null || fail "failed command never packs output"
-    assert_absent "$HOME_FM/data/t/result" "failed command returns no pictures"
+    if [ -n "$returned" ]; then
+      assert_grep failed "$HOME_FM/data/t/result/error.png" "failed command returns its pictures"
+      jq -e '.output == {directory: "pictures", files: 1, bytes: 7, error: null}' "$result" >/dev/null || fail "failed command output record"
+      expect_host_clean "returned failed output scratch removed"
+    else
+      [ "$scenario" != invalid ] || jq -e '.output.error != null and .artifacts["output.tar"] == null' "$result" >/dev/null || fail "unsafe failed output never packs"
+      [ "$scenario" != timeout ] || jq -e '.output == null and .artifacts["output.tar"] == null' "$result" >/dev/null || fail "timed-out command never packs output"
+      assert_absent "$HOME_FM/data/t/result" "$scenario command returns no pictures"
+    fi
 
     setup "output-reconcile-error-$scenario" "$body" 1
     native_approval
@@ -2233,10 +2242,26 @@ test_failed_commands_return_no_output() {
     heavy --remote > "$CASE/out" 2>&1 || fail "new job after failure reconciliation: $(cat "$CASE/out")"
     result=$HOME_FM/state/heavy-remote/$job
     jq -e --arg outcome "$outcome" '.outcome == $outcome' "$result/reconciled.json" >/dev/null || fail "reconciliation retains $scenario outcome"
-    jq -e '.output == null and .artifacts["output.tar"] == null' "$result/result.json" >/dev/null || fail "reconciled failure never packs output"
-    assert_absent "$HOME_FM/data/t/result" "reconciled failure returns no pictures"
+    if [ -n "$returned" ]; then
+      assert_grep failed "$HOME_FM/data/t/result/error.png" "reconciled failure returns its pictures"
+    else
+      assert_absent "$HOME_FM/data/t/result" "reconciled $scenario returns no pictures"
+    fi
   done
-  pass "fm-heavy: failed and timed-out commands retain their results and return no output, directly and after reconciliation"
+  # Runs that never start return nothing: an unapproved command and a host refusal.
+  setup output-refused 'echo ran > "$HOME/runs"; mkdir pictures; echo refused > pictures/error.png; exit 9'
+  native_approval
+  sed -i 's/-- bash t\/job.sh$/-- bash t\/other.sh/' "$HOME_FM/config/heavy-remote"
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+  expect_code 2 "$?" "unapproved output command refuses"
+  sed -i 's/-- bash t\/other.sh$/-- bash t\/job.sh/' "$HOME_FM/config/heavy-remote"
+  mock_host_platform linux
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+  expect_code 65 "$?" "host refusal rejects the native job"
+  expect_record '.outcome == "rejected" and .entry_kind == "not-started"' "refused job never starts"
+  assert_absent "$REMOTE_HOME/runs" "refused jobs never execute"
+  assert_absent "$HOME_FM/data/t/result" "refused jobs return no pictures"
+  pass "fm-heavy: failed commands return their output and keep their status; timed-out and refused runs return none, directly and after reconciliation"
 }
 
 # A real file-size limit interrupts extraction after data has already been written.
@@ -2471,7 +2496,7 @@ test_output_rejection_keeps_execution_evidence
 test_native_requires_remote
 test_remote_only_queue
 test_remote_only_queue_timeout
-test_failed_commands_return_no_output
+test_failed_command_output
 test_output_extraction_recovery
 test_output_return
 test_output_requires_native
