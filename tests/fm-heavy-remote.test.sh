@@ -2248,6 +2248,16 @@ test_failed_command_output() {
       assert_absent "$HOME_FM/data/t/result" "reconciled $scenario returns no pictures"
     fi
   done
+  # An unreachable host while the pictures are fetched still keeps the failure.
+  setup output-error-unreachable 'mkdir pictures; echo failed > pictures/error.png; exit 9' 1
+  native_approval
+  rule archive drop 'head -c' -1
+  heavy --remote --output-dir pictures --output-to "$HOME_FM/data/t/result" > "$CASE/out" 2>&1
+  expect_code 9 "$?" "unreachable output fetch keeps the failed exit code"
+  expect_record '.outcome == "failed" and .exit == 9 and .entry_kind == "execution"' "unreachable output fetch keeps the failure"
+  assert_grep 'no output returned for the failed command' "$CASE/out" "unreachable output fetch warns"
+  assert_absent "$HOME_FM/data/t/result" "unreachable output fetch returns no pictures"
+  expect_host_clean "failed run scratch removed after unreachable output fetch"
   # Runs that never start return nothing: an unapproved command and a host refusal.
   setup output-refused 'echo ran > "$HOME/runs"; mkdir pictures; echo refused > pictures/error.png; exit 9'
   native_approval

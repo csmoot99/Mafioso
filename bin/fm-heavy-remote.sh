@@ -46,9 +46,10 @@
 # for remote-only retry, while genuine preparation refusals reject.
 # --output-dir is packed after execution; the client verifies its bounded archive and extracts regular files into a new --output-to directory
 # strictly inside --output-root. It returns for pass and failed outcomes; an output
-# problem rejects a pass but only warns on a failure, which keeps its own status.
-# Timeout (including mid-run), cancelled, lost, unknown and never-started jobs
-# return none. The entry point supplies that task data root; callers must use
+# problem rejects a pass (an unreachable host leaves it unknown) but only warns on
+# a failure, which keeps its own status, even when the host is unreachable.
+# Timeout (including mid-run), cancelled, lost and never-started jobs return none;
+# an unknown job's output returns when reconciliation collects it. The entry point supplies that task data root; callers must use
 # bin/fm-heavy.sh, which owns output argument validation.
 #
 # No project command started: when the host is unreachable or busy, a snapshot cannot be
@@ -259,8 +260,9 @@ collect_output() {
   [ -n "$output_dir" ] && { [ "$outcome" = pass ] || [ "$outcome" = failed ]; } || return 0
   collect_output_checked
   rc=$?
-  # A failed command keeps its own outcome; an output problem only warns.
-  if [ "$outcome" = failed ] && [ "$rc" -eq 1 ]; then
+  # A failed command keeps its own outcome and exit code; any output problem,
+  # even an unreachable host, only warns.
+  if [ "$outcome" = failed ] && [ "$rc" -ne 0 ] && [ -z "$sig" ]; then
     echo "fm-heavy-remote: no output returned for the failed command" >&2
     rc=0
   fi
