@@ -32,7 +32,7 @@ An explicit native manifest requires macOS, refuses images/services, and uses
 execute without Node preparation. Host slots, supervision and timeout are shared
 with container jobs. Native commands must manage only their own simulators.
 An optional output_dir is relative to work, with no empty, dot or parent parts.
-After successful execution and group cleanup, regular files only are packed as output.tar;
+After the command exits, pass or fail, and group cleanup, regular files only are packed as output.tar;
 symlinks on any directory or file path and special files are refused. Both the
 archive and file contents are capped at 512 MiB, with at most 4096 files. Result
 output records directory, files, bytes and error; artifacts records archive size
@@ -40,8 +40,9 @@ and SHA-256. Client receive-output checks those before extracting, rejects links
 duplicate paths and traversal, and creates a new directory inside the task data
 root without following symlinks or overwriting existing files. Extraction uses a
 private sibling directory and publishes with an exclusive atomic rename, so a
-failed extraction leaves the final destination available for recovery. Failed or
-timed-out commands produce no output archive; collection errors reject a passing command.
+failed extraction leaves the final destination available for recovery. Timed-out,
+cancelled and never-started commands produce no output archive; collection errors
+reject a passing command and leave a failed command failed.
 
 Host slots: host_slots in the manifest (default 1, range 1-64) includes the
 host's own jobs on FM_HEAVY_HOST_LOCK (default /tmp/fm-heavy.lock). Additional
@@ -904,7 +905,7 @@ def cmd_supervise(jdir, slot, ready):
     artifact = os.path.join(jdir, "run.log")
     artifacts = {"run.log": {"bytes": os.path.getsize(artifact), "sha256": sha256_file(artifact)}}
     output = None
-    if manifest.get("output_dir") and outcome == "exited" and code == 0:
+    if manifest.get("output_dir") and outcome == "exited":
         try:
             output = pack_output(jdir, manifest["output_dir"])
             archive = os.path.join(jdir, "output.tar")
