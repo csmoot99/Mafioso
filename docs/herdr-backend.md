@@ -737,7 +737,7 @@ A missed native transition falls through to the composer verdict rather than rep
 `pane read --lines N` can return empty output when N is below the viewport height.
 The capture owner requests the caller's own bound first and, only when that read comes back empty, repeats it with 200 lines and trims locally to the caller's bound.
 Herdr's read cost grows with the rows requested on a long-lived pane, so the 200-line fetch is a fallback rather than a floor.
-The fallback matters for the small bounded reads that remain: peek and watch tails, the rendered busy-footer read, and the shared steering-inbox pending-line read.
+The fallback matters for the small bounded reads that remain: peek and watch tails, the rendered busy-footer read, and the shared steering-inbox pending-line and busy-check reads.
 The adapter's own composer reads are exempt because they read the visible viewport instead, which takes no line count (see [Claude composer proof](#claude-composer-proof)).
 
 ### Native idle state
