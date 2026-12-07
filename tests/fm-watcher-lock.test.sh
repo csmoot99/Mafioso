@@ -246,6 +246,140 @@ test_live_stalled_watch_lock_is_replaced_past_hard_bound() {
   pass "live watcher lock with a beacon past the hard bound is replaced, under it is still refused"
 }
 
+# A fake tmux whose every pane capture takes FM_FAKE_CAPTURE_SLEEP seconds and
+# renders fresh text (so no pane ever reads stale and wakes the watcher), and
+# whose capture of FM_FAKE_HANG_TARGET never returns, recording its pid so the
+# case can reap it.
+make_slow_pane_case() {  # <name> <window-count>
+  local dir n=$2 i=1
+  dir=$(make_case "$1")
+  cat > "$dir/fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+set -u
+[ "${1:-}" = capture-pane ] || exit 1
+target=
+prev=
+for arg in "$@"; do
+  [ "$prev" = -t ] && target=$arg
+  prev=$arg
+done
+if [ -n "${FM_FAKE_HANG_TARGET:-}" ] && [ "$target" = "$FM_FAKE_HANG_TARGET" ]; then
+  printf '%s\n' "$$" > "$FM_FAKE_HANG_PID"
+  exec sleep 600
+fi
+sleep "${FM_FAKE_CAPTURE_SLEEP:-0}"
+printf 'pane %s %s\n' "$target" "$(date +%s%N)"
+SH
+  chmod +x "$dir/fakebin/tmux"
+  while [ "$i" -le "$n" ]; do
+    printf 'window=test:fm-%s\nkind=ship\n' "$i" > "$dir/state/w$i.meta"
+    i=$((i + 1))
+  done
+  printf '%s\n' "$dir"
+}
+
+# Largest beacon age seen over <ticks> 0.2s samples while <pid> stays alive.
+max_beacon_age() {  # <state> <pid> <ticks>
+  local beat="$1/.last-watcher-beat" pid=$2 ticks=$3 i=0 m age max=0
+  while [ "$i" -lt "$ticks" ]; do
+    kill -0 "$pid" 2>/dev/null || return 1
+    if [ "$(uname)" = Darwin ]; then m=$(stat -f %m "$beat" 2>/dev/null); else m=$(stat -c %Y "$beat" 2>/dev/null); fi
+    if [ -n "$m" ]; then
+      age=$(( $(date +%s) - m ))
+      [ "$age" -le "$max" ] || max=$age
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  printf '%s\n' "$max"
+}
+
+wait_for_beacon() {  # <state> <pid>
+  local i=0
+  while [ "$i" -lt 100 ]; do
+    [ -e "$1/.last-watcher-beat" ] && return 0
+    kill -0 "$2" 2>/dev/null || return 1
+    sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+test_long_pass_keeps_beacon_fresh() {
+  # One pass over five panes at one second each outlasts a four-second grace.
+  # Without a progress beat the beacon ages through the whole pass; with one it
+  # stays fresh between panes, and a re-arm sees a running watcher, not a stale one.
+  local dir state fakebin out pid beat max status
+  for beat in 999 1; do
+    # A fresh home per run: a restarted watcher would resurface its downtime and exit.
+    dir=$(make_slow_pane_case "long-pass-$beat" 5)
+    state="$dir/state"
+    fakebin="$dir/fakebin"
+    out="$dir/watch.out"
+    PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_FAKE_CAPTURE_SLEEP=1 \
+      FM_WATCHER_PROGRESS_BEAT=$beat FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+      FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 "$WATCH" > "$out" 2>&1 &
+    pid=$!
+    wait_for_beacon "$state" "$pid" || fail "watcher never beat: $(cat "$out")"
+    max=$(max_beacon_age "$state" "$pid" 45) || fail "watcher exited during the pass: $(cat "$out")"
+    if [ "$beat" = 999 ]; then
+      [ "$max" -ge 4 ] || fail "the case is vacuous: an unbeaten pass only aged the beacon ${max}s"
+    else
+      [ "$max" -le 3 ] || fail "a long pass let the beacon age ${max}s despite the progress beat"
+      status=0
+      PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_WATCHER_STALE_GRACE=4 \
+        FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+        "$WATCH" > "$dir/rearm.out" 2>&1 || status=$?
+      if [ "$status" -ne 0 ] || ! grep -F 'watcher: already running pid ' "$dir/rearm.out" >/dev/null; then
+        fail "re-arm misread a busy watcher (rc=$status): $(cat "$dir/rearm.out")"
+      fi
+    fi
+    stop_seed_watcher "$pid" "$out"
+  done
+  pass "a long multi-worker pass keeps the beacon fresh; without the beat it goes stale"
+}
+
+test_watcher_stuck_in_one_child_still_goes_stale() {
+  # A pane capture that never returns is a watcher making no progress: the
+  # progress beat is never reached, the beacon ages past the grace, and a re-arm
+  # reports the stale heartbeat.
+  local dir state fakebin out pid hang i status
+  dir=$(make_slow_pane_case stuck-child 2)
+  state="$dir/state"
+  fakebin="$dir/fakebin"
+  out="$dir/watch.out"
+  hang="$dir/hang.pid"
+  PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_FAKE_HANG_TARGET=test:fm-1 \
+    FM_FAKE_HANG_PID="$hang" FM_WATCHER_PROGRESS_BEAT=1 FM_POLL=1 FM_SIGNAL_GRACE=1 \
+    FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 \
+    "$WATCH" > "$out" 2>&1 &
+  pid=$!
+  i=0
+  while [ "$i" -lt 100 ] && [ ! -s "$hang" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -s "$hang" ] || fail "the watcher never reached the hanging capture: $(cat "$out")"
+  i=0
+  status=0
+  while [ "$i" -lt 100 ]; do
+    status=0
+    PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_WATCHER_STALE_GRACE=3 \
+      FM_WATCHER_STALL_BOUND=9999999999 FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+      FM_HEARTBEAT=999999 "$WATCH" > "$dir/rearm.out" 2> "$dir/rearm.err" || status=$?
+    [ "$status" -ne 0 ] && break
+    sleep 0.2
+    i=$((i + 1))
+  done
+  is_live_non_zombie "$pid" || fail "the stuck watcher exited instead of hanging: $(cat "$out")"
+  if [ "$status" -eq 0 ] || ! grep -F 'heartbeat is stale' "$dir/rearm.err" >/dev/null; then
+    fail "a watcher stuck in one capture was never reported stale: $(cat "$dir/rearm.out" "$dir/rearm.err")"
+  fi
+  stop_seed_watcher "$pid" "$out"
+  kill "$(cat "$hang")" 2>/dev/null || true
+  pass "a watcher stuck inside one capture still goes stale and is reported"
+}
+
 test_guard_warnings() {
   # The guard's two operator-visible states, with resilient substrings instead of
   # four copy-coupled tests:
@@ -1570,6 +1704,8 @@ test_stale_watch_lock_reclaimed
 test_stale_watch_reclaim_publishes_before_clear
 test_live_stale_watch_lock_is_actionable
 test_live_stalled_watch_lock_is_replaced_past_hard_bound
+test_long_pass_keeps_beacon_fresh
+test_watcher_stuck_in_one_child_still_goes_stale
 test_guard_warnings
 test_lock_single_winner_under_concurrency
 test_lock_steals_dead_pid_lock
