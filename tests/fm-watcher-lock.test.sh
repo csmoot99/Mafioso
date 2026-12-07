@@ -339,6 +339,34 @@ test_long_pass_keeps_beacon_fresh() {
   pass "a long multi-worker pass keeps the beacon fresh; without the beat it goes stale"
 }
 
+test_long_signal_grace_keeps_beacon_fresh() {
+  # A signal-coalescing grace longer than the beat interval (a home running
+  # FM_SIGNAL_GRACE=90 or 180) is sliced, so the beacon is refreshed while the
+  # watcher waits; without the beat the grace alone ages it past the interval.
+  local dir state fakebin out pid beat max
+  for beat in 999 1; do
+    dir=$(make_slow_pane_case "long-grace-$beat" 1)
+    state="$dir/state"
+    fakebin="$dir/fakebin"
+    out="$dir/watch.out"
+    PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_CREW_STATE_BIN="$fakebin/fm-crew-state.sh" \
+      FM_WATCHER_PROGRESS_BEAT=$beat FM_POLL=1 FM_SIGNAL_GRACE=8 FM_CHECK_INTERVAL=999999 \
+      FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 "$WATCH" > "$out" 2>&1 &
+    pid=$!
+    wait_for_beacon "$state" "$pid" || fail "watcher never beat: $(cat "$out")"
+    sleep 1.5
+    printf 'working [at=%s]: note\n' "$(date +%s)" >> "$state/w1.status"
+    max=$(max_beacon_age "$state" "$pid" 30) || fail "watcher exited inside the signal grace: $(cat "$out")"
+    if [ "$beat" = 999 ]; then
+      [ "$max" -ge 4 ] || fail "the case is vacuous: an unbeaten grace only aged the beacon ${max}s"
+    else
+      [ "$max" -le 3 ] || fail "a long signal grace let the beacon age ${max}s despite the progress beat"
+    fi
+    stop_seed_watcher "$pid" "$out"
+  done
+  pass "a signal grace longer than the beat interval keeps the beacon fresh"
+}
+
 test_watcher_stuck_in_one_child_still_goes_stale() {
   # A pane capture that never returns is a watcher making no progress: the
   # progress beat is never reached, the beacon ages past the grace, and a re-arm
@@ -1705,6 +1733,7 @@ test_stale_watch_reclaim_publishes_before_clear
 test_live_stale_watch_lock_is_actionable
 test_live_stalled_watch_lock_is_replaced_past_hard_bound
 test_long_pass_keeps_beacon_fresh
+test_long_signal_grace_keeps_beacon_fresh
 test_watcher_stuck_in_one_child_still_goes_stale
 test_guard_warnings
 test_lock_single_winner_under_concurrency
