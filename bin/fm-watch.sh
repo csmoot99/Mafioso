@@ -284,11 +284,11 @@ fi
 # turn-ended signature, annotation staleness checks, and guarded bookkeeping writes.
 
 POLL=${FM_POLL:-15}                   # seconds between cycles
-# The liveness beacon is touched once per cycle, immediately before the
-# terminal wait below (event_wait_or_sleep) as well as at the top of the next
-# one, so a healthy cycle's beacon can legitimately age up to POLL seconds
-# between touches. fm_poll_derived_grace (bin/fm-wake-lib.sh, already sourced
-# transitively above) is the single owner of the max(300, poll+60)
+# The liveness beacon is touched at the top of every cycle and, during a long
+# pass, by watcher_progress_beat below; docs/turnend-guard.md "Guard grace and
+# the poll cadence" owns how far a healthy beacon can age between touches.
+# fm_poll_derived_grace (bin/fm-wake-lib.sh, already sourced transitively
+# above) is the single owner of the max(300, poll+60)
 # derivation - see docs/turnend-guard.md "Guard grace and the poll cadence".
 # This recomputes the library default above now that the real configured
 # POLL is known.
@@ -307,6 +307,13 @@ CHECK_TIMEOUT=${FM_CHECK_TIMEOUT:-30}     # seconds allowed per *.check.sh
 HOME_SUMMARY_INTERVAL=${FM_HOME_SUMMARY_INTERVAL:-300}
 case "$HOME_SUMMARY_INTERVAL" in
   ''|*[!0-9]*|0) HOME_SUMMARY_INTERVAL=300 ;;
+esac
+# Beacon age (seconds) at which a long pass refreshes it between steps. Fixed
+# at 60; FM_WATCHER_PROGRESS_BEAT is a test hook so tests can show the effect
+# in seconds, not an operator setting.
+WATCHER_PROGRESS_BEAT=${FM_WATCHER_PROGRESS_BEAT:-60}
+case "$WATCHER_PROGRESS_BEAT" in
+  ''|*[!0-9]*|0) WATCHER_PROGRESS_BEAT=60 ;;
 esac
 SIGNAL_GRACE=${FM_SIGNAL_GRACE:-30}   # seconds to linger after a signal so trailing
                                       # signals (a status write, then the same turn's
@@ -1096,6 +1103,7 @@ secondmate_liveness_tick() {
     id=${meta##*/}
     id=${id%.meta}
     case "$id" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+    watcher_progress_beat
     fm_secondmate_liveness_lock "$id" || continue
     fm_secondmate_liveness_probe "$meta" "$id" poll
     bound_marker="$STATE/.secondmate-relaunch-bound-$id"
@@ -2852,6 +2860,39 @@ watcher_stop_signals
 # ${BASHPID:-$$} from this same main shell). Read directly, never via a command
 # substitution, so it matches the stored holder pid for the self-eviction check.
 WATCHER_PID=${BASHPID:-$$}
+# Progress beat: refresh the liveness beacon between the steps of a long pass,
+# so a cycle that walks many workers is not mistaken for a stalled watcher.
+# Called only BETWEEN steps, never from inside one, so a watcher stuck in a
+# single check, capture, or state read stops beating and still goes stale.
+# Rate-limited to one touch per WATCHER_PROGRESS_BEAT seconds, and only while
+# this process still holds the singleton lock, so a duplicate standing down
+# can never keep a stuck rightful holder's beacon fresh.
+# A missing beacon is left for the cycle-boundary touches to recreate, so a
+# progress beat never starts a beacon in the middle of a cycle.
+watcher_progress_beat() {
+  [ -e "$BEAT" ] || return 0
+  [ "$(age_of "$BEAT")" -ge "$WATCHER_PROGRESS_BEAT" ] || return 0
+  watcher_beat_now
+}
+# Unconditional beat, still only while this process holds the lock. Used just
+# before the terminal wait, so the beacon enters that wait fresh and ages only
+# about POLL across it, as fm_poll_derived_grace assumes.
+watcher_beat_now() {
+  [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "$WATCHER_PID" ] || return 0
+  touch "$BEAT"
+}
+# A deliberate wait beats between slices; sleeping is progress toward a bounded end.
+watcher_sleep() {  # <seconds>
+  local left=$1 slice
+  case "$left" in ''|*[!0-9]*) sleep "$left"; watcher_progress_beat; return ;; esac
+  while [ "$left" -gt 0 ]; do
+    slice=$WATCHER_PROGRESS_BEAT
+    [ "$slice" -le "$left" ] || slice=$left
+    sleep "$slice"
+    left=$((left - slice))
+    watcher_progress_beat
+  done
+}
 printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
 printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
 # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
@@ -3058,6 +3099,7 @@ while :; do
     contribution_check_output=
     for c in "$STATE"/*.check.sh; do
       [ -e "$c" ] || continue
+      watcher_progress_beat
       is_pr_poll=0
       if [ "$(basename "$c")" = x-watch.check.sh ]; then
         if fmx_poll_shim_valid "$c" "$FM_HOME" "$FM_ROOT" \
@@ -3188,7 +3230,7 @@ EOF
   # signature for an already-pending file (last write wins below).
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
-    sleep "$SIGNAL_GRACE"
+    watcher_sleep "$SIGNAL_GRACE"
     pending=$(printf '%s\n%s' "$pending" "$(scan_signals)")
     # The final coalesced signal set is the watcher-carried status-change
     # trigger for this home's published summary. Start it before either
@@ -3312,6 +3354,7 @@ EOF
   # remembers the hash already classified, or the declaration a busy pane's
   # crossed turn bound already handed to the away-mode daemon).
   while IFS= read -r w; do
+    watcher_progress_beat
     kind=$(window_kind "$w")
     task=$(window_to_task "$w" "$STATE")
     # Steering-inbox loss detection runs before the secondmate stale
@@ -3576,5 +3619,6 @@ EOF
 
   # Terminal wait: a bounded native-event wait for push-capable homes (herdr),
   # else the blind poll sleep. See event_wait_or_sleep.
+  watcher_beat_now
   event_wait_or_sleep
 done
