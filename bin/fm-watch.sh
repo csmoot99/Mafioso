@@ -2866,7 +2866,10 @@ WATCHER_PID=${BASHPID:-$$}
 # Rate-limited to one touch per WATCHER_PROGRESS_BEAT seconds, and only while
 # this process still holds the singleton lock, so a duplicate standing down
 # can never keep a stuck rightful holder's beacon fresh.
+# A missing beacon is left for the cycle-boundary touches to recreate, so a
+# progress beat never starts a beacon in the middle of a cycle.
 watcher_progress_beat() {
+  [ -e "$BEAT" ] || return 0
   [ "$(age_of "$BEAT")" -ge "$WATCHER_PROGRESS_BEAT" ] || return 0
   watcher_beat_now
 }

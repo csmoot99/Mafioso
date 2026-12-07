@@ -72,8 +72,9 @@ wait_live() {
 # while every "marker written" assertion fails spuriously.
 # The liveness beacon is touched at the top of every poll and again just before
 # its terminal wait, so this drops any beacon left by an earlier round, waits
-# for THIS watcher to write a fresh one, then waits for it to advance twice:
-# whichever touch was seen first, a whole cycle body lies before the second
+# for THIS watcher to write a fresh one, then waits for it to advance twice.
+# A mid-cycle progress beat never recreates a deleted beacon, so the first
+# touch seen is a cycle boundary, a whole cycle body lies before the second
 # advance, and that cycle is what the caller's assertions describe.
 # 0 if the watcher is still alive after a completed cycle, 1 if it exited.
 wait_poll_cycle() {  # <state> <pid> [limit-ticks]
