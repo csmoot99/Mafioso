@@ -1,0 +1,35 @@
+[t+   0s] scenario=windows code=before workers=36 lab=/tmp/fm-lab.McALWU extra='' (stale limit: default 300s)
+[t+   4s] first arm said: watcher: started pid=1143676 (beacon fresh)
+[t+   4s] beacon age 3s  watcher pid 1143676 alive=yes
+[t+  34s] beacon age 33s  watcher pid 1143676 alive=yes
+[t+  60s] beacon age 59s  watcher pid 1143676 alive=yes
+[t+  90s] beacon age 89s  watcher pid 1143676 alive=yes
+[t+ 120s] beacon age 119s  watcher pid 1143676 alive=yes
+[t+ 150s] beacon age 149s  watcher pid 1143676 alive=yes
+[t+ 180s] beacon age 179s  watcher pid 1143676 alive=yes
+[t+ 210s] beacon age 209s  watcher pid 1143676 alive=yes
+[t+ 240s] beacon age 239s  watcher pid 1143676 alive=yes
+[t+ 270s] beacon age 269s  watcher pid 1143676 alive=yes
+[t+ 300s] beacon age 299s  watcher pid 1143676 alive=yes
+[t+ 330s] beacon age 329s  watcher pid 1143676 alive=yes
+[t+ 361s] beacon age 360s  watcher pid 1143676 alive=yes
+[t+ 376s] --- re-arm, as the Stop auto-arm does (bin/fm-watch-arm.sh), beacon age 375s
+    | watcher: lock held by live pid 1143676 but heartbeat is stale for 375s (>300s); inspect or stop that watcher before re-arming.
+    | watcher: FAILED - watcher cycle exited 1 without an actionable reason
+[t+ 376s] re-arm rc=1 (124 = still attached and following a healthy watcher)
+[t+ 376s] --- supervision guard (bin/fm-guard.sh):
+    | ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    | ●  WATCHER DOWN - SUPERVISION IS OFF
+    | ●  36 task(s) in flight, but no watcher has a fresh beacon (last beat: 375s ago, grace 300s).
+    | ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    | ●  This is a supervision warning only; the guarded operation WILL still run.
+    | ●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+    | ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[t+ 377s] guard done
+[t+ 393s] beacon age 6s  watcher pid 1143676 alive=yes
+[t+ 423s] beacon age 36s  watcher pid 1143676 alive=yes
+[t+ 443s] RESULT max beacon age observed: 381s; watcher alive=yes
+[t+ 443s] watcher/arm output:
+    | watcher: started pid=1143676 (beacon fresh)
+watcher: stopped pid=1143676
+[t+ 445s] lab torn down

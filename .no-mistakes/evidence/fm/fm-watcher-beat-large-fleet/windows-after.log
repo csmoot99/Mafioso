@@ -1,0 +1,27 @@
+[t+   0s] scenario=windows code=after workers=36 lab=/tmp/fm-lab.1P3wr7 extra='' (stale limit: default 300s)
+[t+   4s] first arm said: watcher: started pid=1143687 (beacon fresh)
+[t+   4s] beacon age 3s  watcher pid 1143687 alive=yes
+[t+  34s] beacon age 33s  watcher pid 1143687 alive=yes
+[t+  60s] beacon age 59s  watcher pid 1143687 alive=yes
+[t+  90s] beacon age 25s  watcher pid 1143687 alive=yes
+[t+ 120s] beacon age 55s  watcher pid 1143687 alive=yes
+[t+ 150s] beacon age 24s  watcher pid 1143687 alive=yes
+[t+ 180s] beacon age 54s  watcher pid 1143687 alive=yes
+[t+ 210s] beacon age 23s  watcher pid 1143687 alive=yes
+[t+ 240s] beacon age 53s  watcher pid 1143687 alive=yes
+[t+ 270s] beacon age 23s  watcher pid 1143687 alive=yes
+[t+ 300s] beacon age 53s  watcher pid 1143687 alive=yes
+[t+ 330s] beacon age 21s  watcher pid 1143687 alive=yes
+[t+ 361s] beacon age 52s  watcher pid 1143687 alive=yes
+[t+ 376s] --- re-arm, as the Stop auto-arm does (bin/fm-watch-arm.sh), beacon age 6s
+    | watcher: attached pid=1143687 (beacon 6s)
+    | Terminated                 sleep "$ATTACH_POLL"
+[t+ 396s] re-arm rc=124 (124 = still attached and following a healthy watcher)
+[t+ 396s] --- supervision guard (bin/fm-guard.sh):
+[t+ 397s] guard done
+[t+ 422s] beacon age 35s  watcher pid 1143687 alive=yes
+[t+ 442s] RESULT max beacon age observed: 64s; watcher alive=yes
+[t+ 442s] watcher/arm output:
+    | watcher: started pid=1143687 (beacon fresh)
+watcher: stopped pid=1143687
+[t+ 444s] lab torn down

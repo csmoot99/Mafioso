@@ -1,0 +1,37 @@
+[t+   0s] scenario=grace code=before workers=3 lab=/tmp/fm-lab.NRNHYA extra='FM_SIGNAL_GRACE=390' (stale limit: default 300s)
+[t+   4s] first arm said: watcher: started pid=1142863 (beacon fresh)
+[t+   4s] beacon age 3s  watcher pid 1142863 alive=yes
+[t+  24s] appended a status line; watcher enters its coalescing wait
+[t+  34s] beacon age 2s  watcher pid 1142863 alive=yes
+[t+  64s] beacon age 32s  watcher pid 1142863 alive=yes
+[t+  94s] beacon age 62s  watcher pid 1142863 alive=yes
+[t+ 120s] beacon age 88s  watcher pid 1142863 alive=yes
+[t+ 150s] beacon age 118s  watcher pid 1142863 alive=yes
+[t+ 180s] beacon age 148s  watcher pid 1142863 alive=yes
+[t+ 210s] beacon age 178s  watcher pid 1142863 alive=yes
+[t+ 240s] beacon age 208s  watcher pid 1142863 alive=yes
+[t+ 270s] beacon age 238s  watcher pid 1142863 alive=yes
+[t+ 300s] beacon age 268s  watcher pid 1142863 alive=yes
+[t+ 330s] beacon age 298s  watcher pid 1142863 alive=yes
+[t+ 360s] beacon age 328s  watcher pid 1142863 alive=yes
+[t+ 375s] --- re-arm, as the Stop auto-arm does (bin/fm-watch-arm.sh), beacon age 343s
+    | watcher: lock held by live pid 1142863 but heartbeat is stale for 344s (>300s); inspect or stop that watcher before re-arming.
+    | watcher: FAILED - watcher cycle exited 1 without an actionable reason
+[t+ 376s] re-arm rc=1 (124 = still attached and following a healthy watcher)
+[t+ 376s] --- supervision guard (bin/fm-guard.sh):
+    | ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    | ●  WATCHER DOWN - SUPERVISION IS OFF
+    | ●  3 task(s) in flight, but no watcher has a fresh beacon (last beat: 344s ago, grace 300s).
+    | ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+    | ●  This is a supervision warning only; the guarded operation WILL still run.
+    | ●  repair missing watcher supervision according to the session-start block for this harness; do not use shell &.
+    | ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[t+ 377s] guard done
+[t+ 392s] beacon age 360s  watcher pid 1142863 alive=yes
+[t+ 423s] beacon age 391s  watcher pid 1142863 alive=yes
+[t+ 443s] RESULT max beacon age observed: 406s; watcher alive=no
+[t+ 443s] watcher/arm output:
+    | watcher: started pid=1142863 (beacon fresh)
+    | signal: /tmp/fm-lab.NRNHYA/state/w1.status
+watcher: none running
+[t+ 445s] lab torn down

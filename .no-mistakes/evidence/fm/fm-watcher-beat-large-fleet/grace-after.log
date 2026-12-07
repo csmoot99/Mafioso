@@ -1,0 +1,28 @@
+[t+   0s] scenario=grace code=after workers=3 lab=/tmp/fm-lab.i1RItW extra='FM_SIGNAL_GRACE=390' (stale limit: default 300s)
+[t+   4s] first arm said: watcher: started pid=1142892 (beacon fresh)
+[t+   4s] beacon age 2s  watcher pid 1142892 alive=yes
+[t+  24s] appended a status line; watcher enters its coalescing wait
+[t+  34s] beacon age 1s  watcher pid 1142892 alive=yes
+[t+  64s] beacon age 31s  watcher pid 1142892 alive=yes
+[t+  94s] beacon age 1s  watcher pid 1142892 alive=yes
+[t+ 120s] beacon age 27s  watcher pid 1142892 alive=yes
+[t+ 150s] beacon age 57s  watcher pid 1142892 alive=yes
+[t+ 180s] beacon age 27s  watcher pid 1142892 alive=yes
+[t+ 210s] beacon age 57s  watcher pid 1142892 alive=yes
+[t+ 240s] beacon age 27s  watcher pid 1142892 alive=yes
+[t+ 270s] beacon age 57s  watcher pid 1142892 alive=yes
+[t+ 300s] beacon age 27s  watcher pid 1142892 alive=yes
+[t+ 330s] beacon age 57s  watcher pid 1142892 alive=yes
+[t+ 360s] beacon age 27s  watcher pid 1142892 alive=yes
+[t+ 375s] --- re-arm, as the Stop auto-arm does (bin/fm-watch-arm.sh), beacon age 42s
+    | watcher: attached pid=1142892 (beacon 43s)
+[t+ 396s] re-arm rc=124 (124 = still attached and following a healthy watcher)
+[t+ 396s] --- supervision guard (bin/fm-guard.sh):
+[t+ 396s] guard done
+[t+ 422s] beacon age 28s  watcher pid 1142892 alive=yes
+[t+ 442s] RESULT max beacon age observed: 57s; watcher alive=no
+[t+ 442s] watcher/arm output:
+    | watcher: started pid=1142892 (beacon fresh)
+    | signal: /tmp/fm-lab.i1RItW/state/w1.status
+watcher: none running
+[t+ 444s] lab torn down
