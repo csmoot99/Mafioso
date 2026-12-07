@@ -207,9 +207,9 @@ With `state/.afk` absent the daemon lock proves nothing and the strict watcher p
 ### Guard grace and the poll cadence
 
 `bin/fm-watch.sh` touches `state/.last-watcher-beat` at the top of every cycle.
-Between those touches it refreshes the beacon after each step of a long pass (each check, each recorded window, each slice of the signal-coalescing wait, and before the terminal wait) once the beacon is `FM_WATCHER_PROGRESS_BEAT` seconds old (default 60).
+Between those touches it refreshes the beacon after each step of a long pass (each check, each recorded window, and each slice of the signal-coalescing wait) once the beacon is 60 seconds old, and always just before the terminal wait (`event_wait_or_sleep`).
 A pass that walks a large fleet therefore keeps the beacon fresh, while a watcher stuck inside one step stops beating and goes stale.
-A healthy beacon therefore ages about one progress interval plus the slowest single step, or plus `FM_POLL` across the terminal wait.
+A healthy beacon ages about 60 seconds plus the slowest single step during a pass, and about `FM_POLL` across the terminal wait.
 
 A fixed 300-second grace default stops correctly bounding staleness once a home's `FM_POLL` reaches or exceeds it.
 A perfectly healthy watcher mid-wait would then read stale at the edge of every full poll cycle by definition.

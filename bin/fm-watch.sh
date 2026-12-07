@@ -308,8 +308,10 @@ HOME_SUMMARY_INTERVAL=${FM_HOME_SUMMARY_INTERVAL:-300}
 case "$HOME_SUMMARY_INTERVAL" in
   ''|*[!0-9]*|0) HOME_SUMMARY_INTERVAL=300 ;;
 esac
-WATCHER_PROGRESS_BEAT=${FM_WATCHER_PROGRESS_BEAT:-60}  # beacon age at which a
-                                      # long pass refreshes it between steps
+# Beacon age (seconds) at which a long pass refreshes it between steps. Fixed
+# at 60; FM_WATCHER_PROGRESS_BEAT is a test hook so tests can show the effect
+# in seconds, not an operator setting.
+WATCHER_PROGRESS_BEAT=${FM_WATCHER_PROGRESS_BEAT:-60}
 case "$WATCHER_PROGRESS_BEAT" in
   ''|*[!0-9]*|0) WATCHER_PROGRESS_BEAT=60 ;;
 esac
@@ -2866,6 +2868,12 @@ WATCHER_PID=${BASHPID:-$$}
 # can never keep a stuck rightful holder's beacon fresh.
 watcher_progress_beat() {
   [ "$(age_of "$BEAT")" -ge "$WATCHER_PROGRESS_BEAT" ] || return 0
+  watcher_beat_now
+}
+# Unconditional beat, still only while this process holds the lock. Used just
+# before the terminal wait, so the beacon enters that wait fresh and ages only
+# about POLL across it, as fm_poll_derived_grace assumes.
+watcher_beat_now() {
   [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" = "$WATCHER_PID" ] || return 0
   touch "$BEAT"
 }
@@ -3607,6 +3615,6 @@ EOF
 
   # Terminal wait: a bounded native-event wait for push-capable homes (herdr),
   # else the blind poll sleep. See event_wait_or_sleep.
-  watcher_progress_beat
+  watcher_beat_now
   event_wait_or_sleep
 done
