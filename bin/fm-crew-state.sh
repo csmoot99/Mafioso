@@ -253,6 +253,10 @@ fi
 # A ship `done:` is not current-state done while bin/fm-dod-lib.sh refuses the
 # named-head reachability gate: that claim is blocked so a disposable copy is
 # not treated as finished-and-safe.
+# This read never refreshes remote-tracking refs: a fetch bounded at 30 seconds
+# per remote would repeat on every read. bin/fm-pr-check.sh, which runs when a
+# ready report is registered, refreshes the same copy before it refuses, so a
+# read after it sees the fetched head.
 emit_ship_status_done() {  # [extra-detail]
   local extra=${1:-} reason
   if reason=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" "$LOG_LINE" "$STATE" "$ID" "$META"); then

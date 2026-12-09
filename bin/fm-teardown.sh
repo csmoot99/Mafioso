@@ -43,8 +43,9 @@
 # that closes the call.
 # REFUSES if the worktree holds work that has not LANDED, because cleanup
 # hard-resets/removes the worktree and kills its processes. Work has landed when it is
-# reachable from any remote-tracking branch (a fork counts as a remote, so
-# upstream-contribution PRs pushed to a fork satisfy this in any mode), OR - for a
+# reachable from any remote-tracking branch other than the local no-mistakes
+# mirror (a fork counts as a remote, so upstream-contribution PRs pushed to a
+# fork satisfy this in any mode; the mirror is not a forge), OR - for a
 # normal ship task whose commits are not so reachable - when its PR is merged and
 # GitHub reports a PR head that contains the current local work, or its content is
 # already present in the up-to-date default branch. This recognizes the common
@@ -1552,7 +1553,7 @@ unpushed_patches_are_in_pr_head() {
       | sort -u
   ) || return 1
   [ -n "$pr_patch_ids" ] || return 1
-  unpushed=$(git -C "$WT" log --format=%H HEAD --not --remotes -- 2>/dev/null) || return 1
+  unpushed=$(git -C "$WT" log --format=%H HEAD --not --exclude='no-mistakes/*' --remotes -- 2>/dev/null) || return 1
   [ -n "$unpushed" ] || return 1
   while IFS= read -r commit; do
     [ -n "$commit" ] || continue
@@ -1951,6 +1952,31 @@ teardown_note_dirty_return() {
   printf '%s\n' "$residue" | sed 's/^/  /' >&2
 }
 
+# Reclaim a returned pool slot's disk: `treehouse return` resets tracked state
+# but leaves every git-ignored build artifact (node_modules, .next, dist,
+# Electron builds) behind, so pools only ever grow across finished tasks. Runs
+# only after a successful return of a slot this task actually held
+# ($wt_pool_slot = 1 at the call site), never on a slot that was not a
+# Treehouse pool slot to begin with. `treehouse destroy` is safe by default -
+# it removes only a merged, clean, idle, unleased worktree and otherwise skips
+# with a nonzero exit - so no extra landed-work check is needed here; a skip or
+# failure is a warning, not a teardown failure, because the slot already made
+# it back to the pool. Off by default: opt in home-wide with the
+# config/reclaim-pool-slots presence flag (see docs/configuration.md "Pool
+# slot reclaim"). Unconfigured teardown never destroys anything here.
+teardown_destroy_pool_slot() {  # <dir> <cd_dir> <label>
+  local dir=$1 cd_dir=$2 label=$3 out
+  [ -e "$CONFIG/reclaim-pool-slots" ] || return 0
+  command -v treehouse >/dev/null 2>&1 || return 0
+  if out=$( ( cd "$cd_dir" && treehouse destroy "$dir" --yes ) 2>&1 ); then
+    [ -n "$out" ] && printf '%s\n' "$out"
+    return 0
+  fi
+  echo "warning: treehouse destroy left pool slot for $label ($dir) in the pool; slot not removed:" >&2
+  [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /' >&2
+  return 0
+}
+
 validate_worktree_teardown_safety() {
   local dirty_raw dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
   [ -d "$WT" ] || return 0
@@ -1969,7 +1995,7 @@ validate_worktree_teardown_safety() {
   fi
   dirty=$(printf '%s\n' "$dirty_raw" | grep -vE '^\?\? (\.claude/|\.fm-(grok|kimi)-turnend$)' || true)
 
-  if ! unpushed_raw=$(git -C "$WT" log --oneline HEAD --not --remotes -- 2>/dev/null); then
+  if ! unpushed_raw=$(git -C "$WT" log --oneline HEAD --not --exclude='no-mistakes/*' --remotes -- 2>/dev/null); then
     if worktree_safety_blocked_by_lock "commits not on a remote"; then
       return "$TEARDOWN_WORKTREE_SAFETY_LOCK_BLOCKED"
     fi
@@ -3690,12 +3716,15 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
     echo "error: treehouse return failed for worktree $WT; teardown aborted" >&2
     exit 1
   }
-  [ "$wt_pool_slot" = 0 ] || teardown_note_dirty_return "$WT"
   # The slot is back in the pool, so this task's claim on it is spent. Dropping
   # it here - and only after a return that succeeded - keeps a returned slot
   # unclaimed until its next holder claims it, and leaves the claim in place
   # whenever the return did not actually happen.
   fm_treehouse_slot_owner_release "$WT" "$ID"
+  if [ "$wt_pool_slot" = 1 ]; then
+    teardown_note_dirty_return "$WT"
+    teardown_destroy_pool_slot "$WT" "$PROJ" "worktree"
+  fi
 fi
 
 HERDR_PRESENTATION_JOURNAL="$STATE/$ID.herdr-presentation"

@@ -62,6 +62,138 @@ test_remote_containing_named_head_is_accepted() {
   pass "named head on a remote-tracking ref is accepted"
 }
 
+test_gate_mirror_only_named_head_is_refused() {
+  local repo wt sha reason rc
+  repo="$TMP_ROOT/mirror-repo"
+  wt="$TMP_ROOT/mirror-wt"
+  fm_git_worktree "$repo" "$wt" fm/mirror
+  git -C "$wt" commit -q --allow-empty -m 'fix pushed only to the local gate'
+  sha=$(git -C "$wt" rev-parse HEAD)
+  # The local no-mistakes gate mirror lives on this machine, so a head that
+  # only reached it has not left the machine.
+  git -C "$wt" update-ref refs/remotes/no-mistakes/fm/mirror "$sha"
+  reason=$(accept_done ship no-mistakes "$wt" "$repo" "done: PR https://example.test/o/r/pull/4 checks green")
+  rc=$?
+  [ "$rc" -eq 1 ] || fail "named head only on the no-mistakes gate mirror was accepted (exit $rc)"
+  case "$reason" in
+    *"named head $sha is unreachable outside the worker copy") ;;
+    *) fail "gate-mirror refusal did not name the commit: $reason" ;;
+  esac
+  # A refresh fetches origin, which does not hold the head, and never counts
+  # the mirror, so the refusal stands with no refresh failure to report.
+  reason=$(FM_DOD_REFRESH_REMOTES=1 accept_done ship no-mistakes "$wt" "$repo" "done: PR https://example.test/o/r/pull/4 checks green")
+  rc=$?
+  [ "$rc" -eq 1 ] || fail "named head only on the gate mirror was accepted after a refresh (exit $rc)"
+  case "$reason" in
+    *"named head $sha is unreachable outside the worker copy") ;;
+    *) fail "gate-mirror refusal after a refresh changed its reason: $reason" ;;
+  esac
+  git -C "$wt" update-ref refs/remotes/origin/fm/mirror "$sha"
+  accept_done ship no-mistakes "$wt" "$repo" "done: PR https://example.test/o/r/pull/4 checks green" >/dev/null \
+    || fail "named head on origin beside the gate mirror was refused"
+  pass "named head only on the no-mistakes gate mirror is refused, even after a refresh; on origin it is accepted"
+}
+
+test_head_pushed_from_gate_clone_is_accepted_after_refresh() {
+  local repo wt origin sha reason rc
+  repo="$TMP_ROOT/gate-push-repo"
+  wt="$TMP_ROOT/gate-push-wt"
+  origin="$repo.origin.git"
+  fm_git_worktree "$repo" "$wt" fm/gate-push
+  git -C "$wt" commit -q --allow-empty -m 'fix the pipeline pushed from its gate clone'
+  sha=$(git -C "$wt" rev-parse HEAD)
+  git -C "$wt" update-ref refs/remotes/no-mistakes/fm/gate-push "$sha"
+  # The pipeline pushes from its own gate clone, so origin holds the head while
+  # neither the copy nor the project clone has fetched it.
+  git -C "$origin" fetch -q "$wt" "fm/gate-push:refs/heads/fm/gate-push"
+  [ "$(git -C "$origin" rev-parse refs/heads/fm/gate-push)" = "$sha" ] \
+    || fail "fixture: origin does not hold the gate clone's push"
+  ! git -C "$wt" rev-parse -q --verify refs/remotes/origin/fm/gate-push >/dev/null \
+    || fail "fixture: the copy already tracks origin's branch"
+  reason=$(accept_done ship no-mistakes "$wt" "$repo" "done: PR https://gitlab.example.test/g/r/-/merge_requests/5 checks green")
+  rc=$?
+  [ "$rc" -eq 1 ] || fail "a caller that does not refresh accepted an unfetched head (exit $rc)"
+  case "$reason" in
+    *"named head $sha is unreachable outside the worker copy") ;;
+    *) fail "unfetched refusal without a refresh did not name the commit: $reason" ;;
+  esac
+  ! git -C "$wt" rev-parse -q --verify refs/remotes/origin/fm/gate-push >/dev/null \
+    || fail "a caller that does not refresh fetched anyway"
+  FM_DOD_REFRESH_REMOTES=1 accept_done ship no-mistakes "$wt" "$repo" "done: PR https://gitlab.example.test/g/r/-/merge_requests/5 checks green" >/dev/null \
+    || fail "head origin holds through the gate clone was refused after a refresh"
+  [ "$(git -C "$wt" rev-parse refs/remotes/origin/fm/gate-push)" = "$sha" ] \
+    || fail "the refresh did not leave origin's head in the copy's refs"
+  accept_done ship no-mistakes "$wt" "$repo" "done: PR https://gitlab.example.test/g/r/-/merge_requests/5 checks green" >/dev/null \
+    || fail "a caller that does not refresh refused the head a refresh already fetched"
+  pass "head origin holds through the gate clone is accepted after a refresh, and later reads see it"
+}
+
+test_separate_project_clone_is_refreshed() {
+  local repo wt origin sha reason rc
+  repo="$TMP_ROOT/separate-project-repo"
+  wt="$TMP_ROOT/separate-project-wt"
+  origin="$repo.origin.git"
+  fm_git_init_commit "$repo"
+  fm_git_add_origin "$repo" "$origin"
+  # The copy is a repository of its own whose only remote is the project clone,
+  # so only a refresh of the project clone reaches the origin holding the head.
+  git clone -q "$repo" "$wt"
+  git -C "$wt" checkout -q -b fm/separate
+  git -C "$wt" commit -q --allow-empty -m 'fix the pipeline pushed from its gate clone'
+  sha=$(git -C "$wt" rev-parse HEAD)
+  git -C "$origin" fetch -q "$wt" "fm/separate:refs/heads/fm/separate"
+  [ "$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)" != \
+    "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ] \
+    || fail "fixture: the copy shares the project clone's git directory"
+  reason=$(accept_done ship no-mistakes "$wt" "$repo" "done: PR https://gitlab.example.test/g/r/-/merge_requests/7 checks green")
+  rc=$?
+  [ "$rc" -eq 1 ] || fail "a caller that does not refresh accepted an unfetched head (exit $rc)"
+  case "$reason" in
+    *"named head $sha is unreachable outside the worker copy") ;;
+    *) fail "unfetched refusal without a refresh did not name the commit: $reason" ;;
+  esac
+  FM_DOD_REFRESH_REMOTES=1 accept_done ship no-mistakes "$wt" "$repo" "done: PR https://gitlab.example.test/g/r/-/merge_requests/7 checks green" >/dev/null \
+    || fail "head the project clone's origin holds was refused after a refresh"
+  [ "$(git -C "$repo" rev-parse refs/remotes/origin/fm/separate)" = "$sha" ] \
+    || fail "the refresh did not fetch the project clone's origin"
+  ! git -C "$wt" rev-parse -q --verify refs/remotes/origin/fm/separate >/dev/null \
+    || fail "fixture: the copy's own remote held the head"
+  pass "a project clone with its own git directory is refreshed too, and its origin's head is accepted"
+}
+
+test_failed_refresh_refuses_with_last_known_refs() {
+  local repo wt sha reason rc
+  repo="$TMP_ROOT/refresh-fail-repo"
+  wt="$TMP_ROOT/refresh-fail-wt"
+  fm_git_worktree "$repo" "$wt" fm/refresh-fail
+  git -C "$wt" commit -q --allow-empty -m 'fix behind an unreachable remote'
+  sha=$(git -C "$wt" rev-parse HEAD)
+  git -C "$repo" remote set-url origin "file://$TMP_ROOT/refresh-fail-missing.git"
+  reason=$(FM_DOD_REFRESH_REMOTES=1 accept_done ship no-mistakes "$wt" "$repo" "done: PR https://example.test/o/r/pull/6 checks green")
+  rc=$?
+  [ "$rc" -eq 1 ] || fail "named head was accepted although the refresh failed (exit $rc)"
+  case "$reason" in
+    *"named head $sha is unreachable outside the worker copy; could not refresh remote: origin, so this verdict used the last-known refs"*) ;;
+    *) fail "failed-refresh refusal did not say it used the last-known refs: $reason" ;;
+  esac
+  [ "$(printf '%s\n' "$reason" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "failed-refresh refusal is not one line: $reason"
+  pass "a failed refresh still refuses and says the verdict used the last-known refs"
+}
+
+test_local_only_branch_beside_gate_mirror_is_accepted() {
+  local repo wt sha
+  repo="$TMP_ROOT/mirror-local-repo"
+  wt="$TMP_ROOT/mirror-local-wt"
+  fm_git_worktree "$repo" "$wt" fm/mirror-local
+  git -C "$wt" commit -q --allow-empty -m 'local-only work also on the gate'
+  sha=$(git -C "$wt" rev-parse HEAD)
+  git -C "$wt" update-ref refs/remotes/no-mistakes/fm/mirror-local "$sha"
+  accept_done ship local-only "$wt" "$repo" "done: ready in branch fm/mirror-local" >/dev/null \
+    || fail "local-only named branch in the project clone was refused beside a gate mirror ref"
+  pass "local-only named branch stays reachable when the gate mirror also holds it"
+}
+
 test_moved_branch_without_named_head_is_refused() {
   local repo wt main_sha fix_sha reason rc
   repo="$TMP_ROOT/moved-repo"
@@ -490,6 +622,11 @@ test_scout_done_is_not_gated
 test_unpushed_ship_done_is_refused
 test_no_mistakes_prevalidation_done_is_not_gated
 test_remote_containing_named_head_is_accepted
+test_gate_mirror_only_named_head_is_refused
+test_head_pushed_from_gate_clone_is_accepted_after_refresh
+test_separate_project_clone_is_refreshed
+test_failed_refresh_refuses_with_last_known_refs
+test_local_only_branch_beside_gate_mirror_is_accepted
 test_moved_branch_without_named_head_is_refused
 test_free_text_sha_is_not_the_named_head
 test_recorded_merged_pr_is_landed_after_prune

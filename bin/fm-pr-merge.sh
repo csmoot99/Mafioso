@@ -40,7 +40,14 @@
 # Every failing condition is reported, not just the first.
 # The verified head is then passed to gh as
 # --match-head-commit, so a push that lands between that read and the merge
-# fails the merge instead of landing commits nothing verified. Reading that
+# fails the merge instead of landing commits nothing verified.
+# An optional --expected-head <full-sha> pins the commit the caller already
+# reviewed. It must be one full lowercase hex commit of 40 or 64 characters,
+# given once as its own argument. The live head must equal it or the merge is
+# refused before any forge write, so the forge head match receives that same
+# value on GitHub and GitLab. Omitting the flag keeps the previous behavior:
+# the live head read at verification is the matched value. The integration
+# publication path below accepts no --expected-head. Reading that
 # state needs gh and jq, and either one absent stops the merge before any
 # state is recorded. An attended --allow-red <check-name> may be repeated,
 # with one check name per occurrence as a separate argument; each occurrence
@@ -155,8 +162,9 @@
 #
 # Extra args must not include --repo or -R in any form, including a bundled
 # short-option cluster such as -yR, because the repository comes only from the
-# URL, nor --sha or --match-head-commit because the head comes only from the
-# live read. An existing task-meta pr= must equal the requested canonical URL,
+# URL, nor --sha or --match-head-commit. The head match is the live read, or
+# the supplied --expected-head when the caller passed one. An existing task-meta
+# pr= must equal the requested canonical URL,
 # unless that bound PR has already merged - proven by its recorded merge
 # notification - in which case the task's next PR is accepted so several PRs
 # from one task can each merge in turn; while the bound PR is still unmerged a
@@ -176,7 +184,7 @@
 # ordinary merge of that bound PR, including retries after a publication
 # refusal; the proven-merged successor exception above retires the binding.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>]... [--allow-missing <check-name>] [--allow-in-flight] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--expected-head <full-sha>] [--allow-red <check-name>]... [--allow-missing <check-name>] [--allow-in-flight] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -245,6 +253,7 @@ ALLOW_RED=()
 ALLOW_MISSING=()
 ALLOW_IN_FLIGHT=false
 INTEGRATION_BATCH=
+EXPECTED_HEAD=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --integration-batch)
@@ -288,14 +297,36 @@ while [ "$#" -gt 0 ]; do
       echo "error: --allow-in-flight takes no value" >&2
       exit 2
       ;;
+    --expected-head)
+      if [ -n "$EXPECTED_HEAD" ]; then
+        echo "error: --expected-head may be specified only once" >&2
+        exit 2
+      fi
+      case "${2:-}" in
+        ''|--*)
+          echo "error: --expected-head requires a full commit sha" >&2
+          exit 2
+          ;;
+      esac
+      EXPECTED_HEAD=$2
+      shift 2
+      ;;
+    --expected-head=*)
+      echo "error: --expected-head requires a separate full commit sha argument" >&2
+      exit 2
+      ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
+if [ -n "$EXPECTED_HEAD" ] && ! fm_pr_head_valid "$EXPECTED_HEAD"; then
+  echo "error: --expected-head requires a full lowercase commit sha" >&2
+  exit 2
+fi
 if [ -n "$INTEGRATION_BATCH" ]; then
   if [ "$PROVIDER" != github ] || [ "$ATTENDED_OVERRIDE" != false ] \
     || [ "$ALLOW_IN_FLIGHT" != false ] || [ "${#ALLOW_RED[@]}" -ne 0 ] \
-    || [ "${#ALLOW_MISSING[@]}" -ne 0 ] || [ "$#" -ne 0 ]; then
+    || [ "${#ALLOW_MISSING[@]}" -ne 0 ] || [ -n "$EXPECTED_HEAD" ] || [ "$#" -ne 0 ]; then
     echo 'error: integration publication accepts no waivers or forge merge arguments' >&2
     exit 2
   fi
@@ -526,6 +557,16 @@ fi
 # returns non-zero after reporting every condition that failed.
 FM_PR_MERGE_HEAD=
 FM_PR_GITLAB_ASYNC_CONFIGURED=false
+FM_PR_EXPECTED_HEAD_REFUSAL=
+
+note_expected_head() {
+  if [ -n "$EXPECTED_HEAD" ] && [ "$1" != "$EXPECTED_HEAD" ]; then
+    FM_PR_EXPECTED_HEAD_REFUSAL="  - the live head is \"$1\", not the expected head $EXPECTED_HEAD"
+  else
+    FM_PR_EXPECTED_HEAD_REFUSAL=
+  fi
+}
+
 gitlab_verify_mergeable() {
   local json fields line
   local total=0 named=0 refusals=''
@@ -614,6 +655,12 @@ FIELDS
   [ "$pipeline_sha" = "$live_head" ] \
     || refusals="$refusals  - the head pipeline ran at \"${pipeline_sha:-none}\", not at the current head $live_head
 "
+
+  note_expected_head "$live_head"
+  if [ -n "$FM_PR_EXPECTED_HEAD_REFUSAL" ]; then
+    refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
+"
+  fi
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -914,6 +961,12 @@ EOF
     done <<EOF
 $missing
 EOF
+  fi
+
+  note_expected_head "$live_head"
+  if [ -n "$FM_PR_EXPECTED_HEAD_REFUSAL" ]; then
+    refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
+"
   fi
 
   if [ -n "$mergeable_refusal" ]; then

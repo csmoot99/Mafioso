@@ -816,6 +816,85 @@ test_signal_crew_provably_working_classifier() {
   pass "signal_crew_provably_working: benign only when every referenced crew is provably working"
 }
 
+abort_absorb_case() {  # <name> <run-status> <run-error> <busy-state> <busy-ts> <flag:on|off> [crew-state-line] [harness] [busy-source]
+  local dir state wt harness=${8:-claude} source=${9:-claude-hook}
+  dir=$(make_case "$1"); state="$dir/state"; wt="$dir/wt"
+  mkdir -p "$wt" "$dir/nm" "$dir/config"
+  python3 -I -c '
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1] + "/state.sqlite")
+db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT, error TEXT, updated_at INTEGER)")
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("01ABORT", sys.argv[2], sys.argv[3], 1000))
+db.commit()
+' "$dir/nm" "$2" "$3"
+  printf 'worktree=%s\nkind=ship\nharness=%s\nwindow=%%1\n' "$wt" "$harness" > "$state/abort.meta"
+  printf 'gen1\n' > "$state/abort.busy-gen"
+  printf 'v1 gen=gen1 seq=1 state=%s source=%s event=prompt ts=%s\n' "$4" "$source" "$5" > "$state/abort.busy-state"
+  [ "$6" = on ] && : > "$dir/config/turnend-abort-absorb"
+  export NM_HOME="$dir/nm" STATE="$state" CONFIG="$dir/config"
+  export FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh"
+  export FM_FAKE_CREW_STATE_abort="${7:-state: failed · source: run-step · run failed · run: 01ABORT}"
+}
+
+abort_absorb_cleanup() {
+  unset NM_HOME STATE CONFIG FM_FAKE_CREW_STATE_abort
+}
+
+test_aborted_run_superseded_by_busy_verdict() {
+  abort_absorb_case abort-off cancelled 'cancelled: aborted by user' busy 2000 off
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag off: an aborted run's turn-end was absorbed"
+  abort_absorb_case abort-on cancelled 'cancelled: aborted by user' busy 2000 on
+  signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: aborted run with a newer busy verdict was not absorbed"
+  abort_absorb_case abort-gate-abort failed 'step review: aborted by user' busy 2000 on
+  signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a run failed by a gate abort without a reason was not absorbed"
+  abort_absorb_case abort-gate-abort-reason failed 'step test: aborted by user: wrong approach' busy 2000 on
+  signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a run failed by a gate abort with a reason was not absorbed"
+  abort_absorb_case abort-failed-cancel-text failed 'cancelled: aborted by user' busy 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a failed run carrying the cancel error text was absorbed"
+  abort_absorb_case abort-failed-substring failed 'step review failed: aborted by user' busy 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: an abort phrase that is not the whole error was absorbed"
+  abort_absorb_case abort-superseded cancelled 'cancelled: superseded by new push' busy 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a run cancelled by a new push was absorbed"
+  abort_absorb_case abort-older cancelled 'cancelled: aborted by user' busy 900 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a busy verdict older than the abort was absorbed"
+  abort_absorb_case abort-equal cancelled 'cancelled: aborted by user' busy 1000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a busy verdict at the abort instant was absorbed"
+  abort_absorb_case abort-idle cancelled 'cancelled: aborted by user' idle 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: an idle verdict was absorbed"
+  abort_absorb_case abort-unknown cancelled 'cancelled: aborted by user' unknown 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: an unknown verdict was absorbed"
+  abort_absorb_case abort-genuine failed 'step review failed' busy 2000 on
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a genuinely failed run was absorbed"
+  abort_absorb_case abort-stale-gen cancelled 'cancelled: aborted by user' busy 2000 on
+  printf 'other\n' > "$STATE/abort.busy-gen"
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a busy record from another incarnation was absorbed"
+  abort_absorb_case abort-no-run-id cancelled 'cancelled: aborted by user' busy 2000 on \
+    'state: failed · source: run-step · run failed'
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a verdict naming no run was absorbed"
+  abort_absorb_case abort-respawn-seed cancelled 'cancelled: aborted by user' busy 2000 on '' grok fm-spawn
+  ! signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a respawn-seeded fm-spawn busy record the classifier does not trust was absorbed"
+  abort_absorb_case abort-respawn-seed-trusted cancelled 'cancelled: aborted by user' busy 2000 on '' claude fm-spawn
+  signal_crew_provably_working "$STATE/abort.turn-ended" \
+    || fail "flag on: a trusted fm-spawn busy verdict newer than the abort was not absorbed"
+  abort_absorb_cleanup
+  pass "an aborted run is superseded by a newer busy verdict only under the opt-in flag"
+}
+
 test_secondmate_status_routine_absorbed_routed_surfaced_classifier() {
   local dir fakebin state line
   dir=$(make_case secondmate-signal-classify); fakebin="$dir/fakebin"; state="$dir/state"
@@ -3940,6 +4019,152 @@ test_wedge_defer_refuses_a_half_filled_wait_record() {
   assert_malformed_record_kept_the_ladder "$MALFORMED_STATE" "a wait record with a surplus field"
 
   pass "a wait record missing a field the recheck must print, or carrying one it must not, is refused and the lane escalates exactly as it would have"
+}
+
+# --- an executing no-mistakes run is liveness, not a wedge candidate ---------
+# While the pipeline runs or fixes a round the worker is idle behind its own
+# blocking drive call, so a static pane is exactly what a healthy lane looks
+# like. The attributed run step says so, and in a home that armed
+# config/wedge-defer-validating the wedge timer defers to it on the same long
+# recheck cadence as every other deferral instead of re-escalating a possible
+# wedge each FM_STALE_ESCALATE_SECS.
+arm_validating() {  # <case-dir>
+  : > "$1/config/wedge-defer-validating"
+}
+
+test_wedge_threshold_defers_to_an_executing_validation_run() {
+  local dir state fakebin out capture window key n verdict step queued
+  window="test:fm-wedge"; key=$(printf '%s' "$window" | tr ':/.' '___')
+
+  for step in running fixing; do
+    verdict="state: working · source: run-step · validating ($step) · run: 01RUNLIVE"
+    dir=$(wedge_threshold_fixture "validating-$step" 'working: handed to validation' 0)
+    arm_validating "$dir"
+    state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"; capture="$dir/pane.txt"
+    n=1
+    while [ "$n" -le 3 ]; do
+      wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" absorb \
+        || fail "a $step validation run wedge-escalated at threshold $n: $(cat "$out")"
+      n=$((n + 1))
+    done
+    [ "$(wedge_stale_wakes "$state" "$window")" -eq 0 ] \
+      || fail "a $step validation run queued a stale wake: $(cat "$state/.wake-queue")"
+    grep -F 'possible wedge' "$out" >/dev/null \
+      && fail "a $step validation run was reported as a possible wedge: $(cat "$out")"
+    [ ! -e "$state/.wedge-escalations-$key" ] \
+      || fail "a $step validation run counted $(cat "$state/.wedge-escalations-$key") wedge escalation(s)"
+    [ "$(cat "$state/.validating-since-$key" 2>/dev/null || true)" = 01RUNLIVE ] \
+      || fail "the $step deferral chain was not bound to its run"
+  done
+
+  # The deferral is bounded, not a cancellation: a run record that keeps saying
+  # running for longer than the recheck cadence is rechecked once, worded as the
+  # validating run it is rather than as a wedge, and then quiet again.
+  # The wedge timer is pre-armed so the first poll is already at the threshold
+  # rather than a timer repair, which would restart the chain under test.
+  verdict='state: working · source: run-step · validating (running) · run: 01RUNLIVE'
+  dir=$(wedge_threshold_fixture validating-aged 'working: handed to validation' 0 5)
+  arm_validating "$dir"
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"; capture="$dir/pane.txt"
+  printf '01RUNLIVE' > "$state/.validating-since-$key"
+  set_mtime "$(( $(date +%s) - 2000 ))" "$state/.validating-since-$key"
+  FM_TEST_PAUSE_RESURFACE=240 wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" exit \
+    || fail "a validation run older than the recheck cadence was never rechecked: $(cat "$out")"
+  grep -F 'no-mistakes run 01RUNLIVE validating (running)' "$out" >/dev/null \
+    || fail "the validating recheck did not name its run: $(cat "$out")"
+  grep -F 'rechecked on a long cadence not a wedge; confirm the run is still progressing' "$out" >/dev/null \
+    || fail "the validating recheck lost its action: $(cat "$out")"
+  grep -F 'possible wedge' "$out" >/dev/null \
+    && fail "the validating recheck was worded as a possible wedge: $(cat "$out")"
+  ack_stopped_cycle "$state" || fail "could not acknowledge the validating recheck"
+  queued=$(wedge_stale_wakes "$state" "$window")
+  FM_TEST_PAUSE_RESURFACE=240 wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" absorb \
+    || fail "the validating recheck repeated inside its cadence: $(cat "$out")"
+  [ "$(wedge_stale_wakes "$state" "$window")" -eq "$queued" ] \
+    || fail "the validating recheck queued a further wake inside its cadence"
+
+  # A replacement run starts its own chain, so an old run's age cannot make the
+  # new one re-surface at once.
+  dir=$(wedge_threshold_fixture validating-new-run 'working: handed to validation' 0 5)
+  arm_validating "$dir"
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"; capture="$dir/pane.txt"
+  printf '01RUNOLD' > "$state/.validating-since-$key"
+  set_mtime "$(( $(date +%s) - 2000 ))" "$state/.validating-since-$key"
+  FM_TEST_PAUSE_RESURFACE=240 wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" absorb \
+    || fail "a replacement run inherited the previous run's recheck age: $(cat "$out")"
+  [ "$(cat "$state/.validating-since-$key")" = 01RUNLIVE ] \
+    || fail "a replacement run did not rebind the deferral chain"
+  pass "a running or fixing validation run is deferred on the long recheck cadence rather than wedge-escalated"
+}
+
+# Every run state that does not prove a round is executing keeps the unchanged
+# ladder even where the flag is armed: a parked gate, a terminal run, a ci
+# monitor, a coarse ledger row, a verdict naming no run, no run at all, and an
+# unreadable verdict.
+test_wedge_threshold_escalates_when_no_run_is_executing() {
+  local dir state fakebin out capture window key n spec name verdict
+  window="test:fm-wedge"; key=$(printf '%s' "$window" | tr ':/.' '___')
+  for spec in \
+    'parked|state: parked · source: run-step · parked at awaiting_approval: 2 finding(s) · run: 01RUNLIVE' \
+    'failed|state: failed · source: run-step · run failed · run: 01RUNLIVE' \
+    'done|state: done · source: run-step · checks green: PR ready for review · run: 01RUNLIVE' \
+    'ci|state: working · source: run-step · ci running · run: 01RUNLIVE' \
+    'coarse|state: working · source: run-step · validating (background run)' \
+    'runless|state: working · source: run-step · validating (running)' \
+    'absent|state: working · source: pane · busy' \
+    'unreadable|error: no-mistakes status timed out'; do
+    name=${spec%%|*}; verdict=${spec#*|}
+    dir=$(wedge_threshold_fixture "not-executing-$name" 'working: handed to validation' 0)
+    arm_validating "$dir"
+    state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"; capture="$dir/pane.txt"
+    n=1
+    while [ "$n" -le 3 ]; do
+      wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" exit \
+        || fail "a $name run stopped escalating at threshold $n: $(cat "$out")"
+      ack_stopped_cycle "$state" || fail "could not acknowledge $name escalation $n"
+      grep -F "possible wedge, escalation $n" "$out" >/dev/null \
+        || fail "a $name run did not reach escalation $n: $(cat "$out")"
+      n=$((n + 1))
+    done
+    grep -F 'demand-deep-inspection: same pane has wedge-escalated 3 times in a row' "$out" >/dev/null \
+      || fail "a $name run lost the demand-deep-inspection wording: $(cat "$out")"
+    [ ! -e "$state/.validating-since-$key" ] \
+      || fail "a $name run started a validating deferral chain"
+  done
+  pass "parked, terminal, ci-monitoring, coarse, runless, absent and unreadable runs keep the unchanged wedge ladder"
+}
+
+# Absent config/wedge-defer-validating an executing run is no deferral at all:
+# the lane escalates on the unchanged schedule and wording, and the consult is
+# never reached, so no current-state read is spent and no chain is started.
+test_wedge_threshold_validating_run_is_off_until_armed() {
+  local dir state fakebin out capture window key n probes
+  local verdict='state: working · source: run-step · validating (running) · run: 01RUNLIVE'
+  window="test:fm-wedge"; key=$(printf '%s' "$window" | tr ':/.' '___')
+  dir=$(wedge_threshold_fixture validating-unarmed 'working: handed to validation' 0)
+  state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"; capture="$dir/pane.txt"
+  [ ! -e "$dir/config/wedge-defer-validating" ] \
+    || fail "the unarmed fixture armed the flag, so it proves nothing"
+  export FM_FAKE_CREW_STATE_LOG="$dir/crew-state.calls"
+  : > "$FM_FAKE_CREW_STATE_LOG"
+  n=1
+  while [ "$n" -le 3 ]; do
+    wedge_threshold_round "$state" "$fakebin" "$out" "$capture" "$window" "$verdict" exit \
+      || fail "an unarmed home stopped escalating a running validation at threshold $n: $(cat "$out")"
+    ack_stopped_cycle "$state" || fail "could not acknowledge unarmed validating escalation $n"
+    grep -F "possible wedge, escalation $n" "$out" >/dev/null \
+      || fail "an unarmed home did not reach escalation $n: $(cat "$out")"
+    n=$((n + 1))
+  done
+  probes=$(wc -l < "$FM_FAKE_CREW_STATE_LOG" | tr -d ' ')
+  unset FM_FAKE_CREW_STATE_LOG
+  grep -F 'demand-deep-inspection: same pane has wedge-escalated 3 times in a row' "$out" >/dev/null \
+    || fail "an unarmed home lost the demand-deep-inspection wording: $(cat "$out")"
+  [ "$probes" -eq 0 ] \
+    || fail "an unarmed home spent $probes current-state read(s) on a running validation over three thresholds"
+  [ ! -e "$state/.validating-since-$key" ] \
+    || fail "an unarmed home started a validating deferral chain"
+  pass "with config/wedge-defer-validating absent a running validation keeps the unchanged ladder, wording and reads"
 }
 
 
@@ -7189,6 +7414,7 @@ test_empty_write_prune_widens_the_probe
 test_empty_write_prune_from_the_environment_widens_the_probe
 test_worktree_write_probe_is_wall_clock_bounded
 test_signal_crew_provably_working_classifier
+test_aborted_run_superseded_by_busy_verdict
 test_secondmate_status_routine_absorbed_routed_surfaced_classifier
 test_provably_working_signal_absorbed
 test_turn_ended_provably_working_absorbed
@@ -7282,6 +7508,9 @@ test_wedge_threshold_parked_gate_is_off_until_armed
 test_wedge_threshold_defers_to_a_worker_blocker
 test_wedge_threshold_worker_wait_is_off_until_armed
 test_wedge_defer_refuses_a_half_filled_wait_record
+test_wedge_threshold_defers_to_an_executing_validation_run
+test_wedge_threshold_escalates_when_no_run_is_executing
+test_wedge_threshold_validating_run_is_off_until_armed
 test_open_captain_call_bounds_stale_churn
 test_stale_churn_without_a_captain_call_still_alarms
 test_failed_wake_append_does_not_arm_the_captain_hold_throttle
