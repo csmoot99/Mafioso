@@ -1320,7 +1320,12 @@ fm_lock_try_acquire() {
 
 fm_lock_acquire_wait() {
   local lockdir=$1
+  local parent
+  fm_dirname_to parent "$lockdir"
   while ! fm_lock_try_acquire "$lockdir"; do
+    # A lock whose directory was deleted can never be taken; give up rather
+    # than wait forever on a torn-down state directory.
+    [ -d "$parent" ] || return 1
     sleep 0.1
   done
 }

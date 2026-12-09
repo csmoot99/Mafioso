@@ -2998,6 +2998,17 @@ rerecord_device_shifted_pr_poll() {  # <id>
   return 0
 }
 
+# A failed recovery read while the state directory is gone is the teardown the
+# loop's home-gone check reports, not a recovery fault.
+recovery_consume_failed() {
+  if [ ! -d "$STATE" ]; then
+    echo "watcher: exiting - state directory no longer exists: $STATE" >&2
+  else
+    echo "watcher: recovery state could not be consumed safely" >&2
+  fi
+  exit 1
+}
+
 resurface_after_downtime() {
   # Handling successors already have a predecessor-delivered wake on the way.
   # Re-announcing from this cycle is what turned a lost handshake into an
@@ -3006,8 +3017,7 @@ resurface_after_downtime() {
   # main a recoverable downtime episode.
   if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
-      echo "watcher: recovery state could not be consumed safely" >&2
-      exit 1
+      recovery_consume_failed
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
     handling_successor_has_queued_row || return 0
@@ -3015,8 +3025,7 @@ resurface_after_downtime() {
   fi
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
-      echo "watcher: recovery state could not be consumed safely" >&2
-      exit 1
+      recovery_consume_failed
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
   fi
