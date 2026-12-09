@@ -1,0 +1,23 @@
+fm-dod-lib exit=0
+fm-composer-lib exit=0
+fm-watch-recovery-loop exit=0
+fm-fleet-sync exit=0
+fm-task-inbox exit=0
+fm-claude-stop-autoarm exit=0
+fm-wake-queue exit=0
+fm-pr-check-security exit=1
+fm-pr-merge exit=124
+fm-teardown exit=124
+/tmp/nmt/fm-claude-stop-autoarm.log ok=67 notok=0
+/tmp/nmt/fm-composer-lib.log ok=48 notok=0
+/tmp/nmt/fm-dod-lib.log ok=27 notok=0
+/tmp/nmt/fm-fleet-sync.log ok=32 notok=0
+/tmp/nmt/fm-pr-check-security.log ok=43 notok=1
+/tmp/nmt/fm-pr-merge.log ok=98 notok=0
+/tmp/nmt/fm-task-inbox.log ok=48 notok=0
+/tmp/nmt/fm-teardown.log ok=103 notok=0
+/tmp/nmt/fm-wake-queue.log ok=73 notok=0
+/tmp/nmt/fm-watch-recovery-loop.log ok=3 notok=0
+/tmp/nmt/sec2.log ok=25 notok=0
+/tmp/nmt/sec3.log ok=49 notok=0
+fm-pr-check-security rerun alone: exit 0, 49 ok
