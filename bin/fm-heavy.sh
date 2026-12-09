@@ -445,10 +445,10 @@ source_identity() {
           scratch=$(mktemp -d) || exit 1
           trap 'rm -rf "$scratch"' EXIT
           top=$(git rev-parse --show-toplevel) || exit 1
-          index=$(git rev-parse --git-path index) || exit 1
-          cp "$index" "$scratch/index" || exit 1
           export GIT_INDEX_FILE=$scratch/index
-          git -C "$top" add -A && git write-tree
+          # Start from HEAD, not a copy of the real index: a copied index carries stat
+          # data that can make a same-size edit inside one timestamp tick look unchanged.
+          git read-tree HEAD && git -C "$top" add -A && git write-tree
         } 2>/dev/null) || source_tree=
       fi
       [ -z "$source_tree" ] || source_sha=$(printf '%s\n' "$source_tree" | sha256)
