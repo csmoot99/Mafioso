@@ -1368,6 +1368,21 @@ Timed-out commands, including one killed mid-run at the timeout, and runs that n
 Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
 The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
+An approval may add `vm=<profile>` to run its container and services in a separate colima VM on the destination instead of the default one, and only then `allow=docker`, `allow=namespaces` and `load=<ref>`.
+`allow=docker` gives each job a Docker daemon of its own, so jobs running at once can use the same container names and ports; `load=<ref>` copies an image from that VM into it, because it starts empty.
+`allow=namespaces` lets the job's ordinary user create user, network, mount and process namespaces.
+For example:
+
+```text
+command web-app image=web-app-test:1 vm=fm-isolated allow=docker allow=namespaces load=web-edge:local -- npm run check
+```
+
+Before such a job starts, the runner checks on the destination that the profile is running, is not the default profile and shares only `~/.fm-heavy-remote` with the host.
+Otherwise nothing runs on the destination: the reason is printed and the job joins the normal local queue with `fallback` set to `isolation-refused`.
+The VM keeps such a job away from the rest of the Mac's files and from the default VM's containers.
+It is not a barrier against hostile code: a job allowed Docker can reach everything inside that VM and change all of `~/.fm-heavy-remote`, where the Mac itself runs the shipped runner and native jobs' runtimes, so allow it only for trusted project code.
+Approvals without `vm=` keep using the default VM with no added permission.
+[Isolated VM setup](remote-secondmates.md#isolated-vm-for-jobs-that-need-docker-or-namespaces) owns the operator commands, and the [runner's header](../bin/fm-heavy-remote-runner.py) owns the check and the container settings.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.
 Inside the image, Node runtimes come from `~/.fm-heavy-remote/linux/runtimes` on the destination instead of its own runtimes, and dependency caches, Playwright browsers, the pnpm store and the npm cache from `~/.fm-heavy-remote/linux/cache`.
 For Node projects, each job without a `native` approval runs on the versions of node and the lockfile's pnpm/npm that its own project pins in `package.json` engines, `packageManager` and `.nvmrc`, chosen from those installed on the destination, except that a reachable pnpm may fetch its own pinned version; the runner then installs locked dependencies from the transferred candidate.
