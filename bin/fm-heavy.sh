@@ -74,6 +74,14 @@
 # It cannot be combined with image= or service=; the command manages only its own
 # simulators. Native-approved test/e2e/build commands need an explicit --remote;
 # without it the invocation is refused before execution, including with offload.
+# Isolated VM options, for an approval whose jobs need Docker or namespaces: vm=<profile>
+# runs its containers in that separate colima VM on the host (lowercase name, never
+# the default profile; needs an image), allow=docker gives each job its own Docker
+# daemon, allow=namespaces lets it create namespaces, and load=<ref> (repeatable,
+# needs allow=docker) copies an image of that VM into the job's daemon. allow= is
+# invalid without vm=. A VM that fails the runner's isolation check is never
+# replaced by the default one: the job joins the local queue with
+# fallback=isolation-refused and the reason on stderr.
 # Approval options: image=<ref> (overrides the image line), service=<name>
 # (repeatable) and env=KEY=VALUE (repeatable, job environment). The most specific
 # matching approval supplies them: a command line, then project <name>, then
@@ -276,6 +284,7 @@ remote_opts=()
 select_approval() {
   [ "$1" -gt "$level" ] || return 0
   level=$1; sel_native=$o_native
+  sel_vm=$o_vm; sel_allow=${o_allow[*]-}; sel_load=${o_load[*]-}
   sel_image=$o_image; sel_services=${o_services[*]-}; sel_env=${o_env[*]-}
 }
 # The declared service line's words after the name, or status 1 when undeclared.
@@ -286,20 +295,27 @@ service_spec() {
   done
   return 1
 }
-# Approval options into o_image, o_services and o_env; returns 1 on an invalid option.
+# Approval options into the o_ variables; returns 1 on an invalid option.
 approval_opts() {
-  o_image=; o_services=(); o_env=(); o_native=
+  o_image=; o_services=(); o_env=(); o_native=; o_vm=; o_allow=(); o_load=()
   local o
   for o; do
     case $o in
       native) [ -z "$o_native" ] || return 1; o_native=1 ;;
       image=*) [ -z "$o_image" ] && [[ ${o#image=} =~ ^[A-Za-z0-9._/:@-]+$ ]] && o_image=${o#image=} || return 1 ;;
+      # colima reads colima and colima-<name> as aliases, so they could name the default VM.
+      vm=default|vm=colima*) return 1 ;;
+      vm=*) [ -z "$o_vm" ] && [[ ${o#vm=} =~ ^[a-z0-9][a-z0-9-]*$ ]] && o_vm=${o#vm=} || return 1 ;;
+      allow=docker|allow=namespaces) o_allow+=("${o#allow=}") ;;
+      load=*) [[ ${o#load=} =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || return 1; o_load+=("${o#load=}") ;;
       service=*) [[ ${o#service=} =~ ^[a-z0-9][a-z0-9-]*$ ]] || return 1; o_services+=("${o#service=}") ;;
       env=*) [[ ${o#env=} =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]] || return 1; o_env+=("${o#env=}") ;;
       *) return 1 ;;
     esac
   done
-  [ -z "$o_native" ] || { [ -z "$o_image" ] && [ "${#o_services[@]}" -eq 0 ]; }
+  [ -n "$o_vm" ] || [ "${#o_allow[@]}" -eq 0 ] || return 1
+  [ "${#o_load[@]}" -eq 0 ] || [[ " ${o_allow[*]-} " == *" docker "* ]] || return 1
+  [ -z "$o_native" ] || { [ -z "$o_image$o_vm" ] && [ "${#o_services[@]}" -eq 0 ]; }
 }
 if [ -n "$remote" ] && [ ! -e "$rconf" ]; then
   echo "fm-heavy.sh: --remote needs $rconf" >&2; exit 2
@@ -307,7 +323,7 @@ elif [ -e "$rconf" ] && [ ! -r "$rconf" ]; then
   rproblem="cannot read $rconf"
 elif [ -e "$rconf" ]; then
   bad=; approvals=(); request=("$@"); n=0
-  svc_names=(); svc_specs=(); checks=(); level=0; sel_native=; sel_image=; sel_services=; sel_env=
+  svc_names=(); svc_specs=(); checks=(); level=0; sel_native=; sel_image=; sel_services=; sel_env=; sel_vm=; sel_allow=; sel_load=
   while read -r key rest || [ -n "$key" ]; do
     n=$((n + 1))
     case "$key" in
@@ -318,7 +334,7 @@ elif [ -e "$rconf" ]; then
         scope=${words[0]:-}; d=1
         while [ "$d" -lt "${#words[@]}" ] && [ "${words[d]}" != -- ]; do d=$((d + 1)); done
         approval_opts ${words[@]+"${words[@]:1:d-1}"} || bad=${bad:-$n}
-        checks+=("$n|$o_image|${o_services[*]-}")
+        checks+=("$n|$o_image|$o_vm|${o_services[*]-}")
         [[ $scope =~ ^[A-Za-z0-9._-]+$ ]] && [ "${words[d]:-}" = -- ] && [ "${#words[@]}" -gt $((d + 1)) ] || bad=${bad:-$n}
         signature="$scope:"
         match=1
@@ -338,7 +354,7 @@ elif [ -e "$rconf" ]; then
         scope=${words[0]:-}
         approval_opts ${words[@]+"${words[@]:1}"} || bad=${bad:-$n}
         [ -z "$o_native" ] || bad=${bad:-$n}
-        checks+=("$n|$o_image|${o_services[*]-}")
+        checks+=("$n|$o_image|$o_vm|${o_services[*]-}")
         [[ $scope =~ ^([A-Za-z0-9._-]+|\*)$ ]] || bad=${bad:-$n}
         signature=" project $scope"
         for prior in ${approvals[@]+"${approvals[@]}"}; do [ "$prior" != "$signature" ] || bad=${bad:-$n}; done
@@ -367,9 +383,10 @@ elif [ -e "$rconf" ]; then
       *) bad=${bad:-$n} ;;
     esac
   done < "$rconf"
-  # Each approval's services must be declared, have an image to run beside and distinct ports.
+  # Each approval's isolated VM needs an image. Its services must be declared, have an image to run beside and distinct ports.
   for check in ${checks[@]+"${checks[@]}"}; do
-    IFS='|' read -r cline cimage cservices <<< "$check"
+    IFS='|' read -r cline cimage cvm cservices <<< "$check"
+    [ -z "$cvm" ] || [ -n "$cimage$rimage" ] || bad=${bad:-$cline}
     ports=" "
     for name in $cservices; do
       spec=$(service_spec "$name") || { bad=${bad:-$cline}; continue; }
@@ -383,6 +400,9 @@ elif [ -e "$rconf" ]; then
   if [ -z "$bad" ]; then
     if [ -n "$sel_native" ]; then rimage=; remote_opts+=(--native); fi
     for name in $sel_services; do remote_opts+=(--service "$name $(service_spec "$name")"); done
+    [ -z "$sel_vm" ] || remote_opts+=(--vm "$sel_vm")
+    for name in $sel_allow; do remote_opts+=(--allow "$name"); done
+    for name in $sel_load; do remote_opts+=(--load "$name"); done
     for kv in $sel_env; do remote_opts+=(--env "$kv"); done
   fi
   if [ -n "$bad" ]; then rproblem="malformed $rconf: invalid line $bad (see --help)"
@@ -446,7 +466,8 @@ source_identity() {
           trap 'rm -rf "$scratch"' EXIT
           top=$(git rev-parse --show-toplevel) || exit 1
           index=$(git rev-parse --git-path index) || exit 1
-          cp "$index" "$scratch/index" || exit 1
+          # -p: git re-reads same-timestamp files only if the index keeps its mtime.
+          cp -p "$index" "$scratch/index" || exit 1
           export GIT_INDEX_FILE=$scratch/index
           git -C "$top" add -A && git write-tree
         } 2>/dev/null) || source_tree=

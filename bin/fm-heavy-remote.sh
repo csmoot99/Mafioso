@@ -6,6 +6,7 @@
 # usage: fm-heavy-remote.sh --host <ssh alias> --timeout <seconds> --sample <file>
 #          --state-dir <dir> --project <name> [--class test|e2e|build] [--image <ref>] [--host-slots <1-64>]
 #          [--service "<name> <image> <port> <memory> [KEY=VALUE...]"]... [--env KEY=VALUE]...
+#          [--vm <colima profile> [--allow docker|namespaces]... [--load <image ref>]...]
 #          [--native] [--output-dir <relative-dir> --output-to <absolute-dir> --output-root <task-data-dir>]
 #          -- <command> [args...]
 #
@@ -40,6 +41,10 @@
 # capacity: a job is sent only while a host slot is free and no local job there is
 # waiting for it, and neither kind is ever stopped for the other. With --image the
 # command runs inside that Linux container image on the host (see the runner).
+# --vm runs that container in a separate isolated VM on the host; --allow gives the
+# job a Docker daemon of its own or namespaces there, and --load copies images into
+# that daemon. The runner's header owns the check that comes first; a VM that fails
+# it gives fallback=isolation-refused with the reason on stderr.
 # --native uses the host execute step on macOS, without an image, services or
 # automatic dependency preparation. Native jobs refuse
 # local fallback; busy/unreachable/earlier-running admission returns to the caller
@@ -113,12 +118,16 @@ set -o pipefail
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 host=; host_slots=1; timeout_s=; sample=; state_dir=; project=; class="test"; image=; services=(); envs=()
+vm=; allow=(); load=()
 native=; output_dir=; output_to=; output_root=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --project) project=${2:-}; shift 2 || break ;;
     --class) class=${2:-}; shift 2 || break ;;
     --image) image=${2:-}; shift 2 || break ;;
+    --vm) vm=${2:-}; shift 2 || break ;;
+    --allow) allow+=("${2:-}"); shift 2 || break ;;
+    --load) load+=("${2:-}"); shift 2 || break ;;
     --native) native=1; shift ;;
     --output-dir) output_dir=${2:-}; shift 2 || break ;;
     --output-to) output_to=${2:-}; shift 2 || break ;;
@@ -437,8 +446,8 @@ jenv=$(printf '%s\0' ${envs[@]+"${envs[@]}"} | jq -Rsc "split(\"\\u0000\")[:-1] 
 jq -n --arg id "$id" --arg sha "$sha" --arg cs "$cmd_sha" --arg bs "$bundle_sha" --argjson t "$timeout_s" \
   --argjson slots "$host_slots" --argjson client_pid "$$" --arg client_start "$client_start" \
   --arg project "$project" --arg class "$class" --arg image "$image" --argjson services "$svcs" --argjson env "$jenv" \
-  --arg native "$native" --arg output_dir "$output_dir" \
-  --argjson argv "$argv" '{native: ($native != ""), output_dir: $output_dir, host_slots: $slots, client_pid: $client_pid, client_start: $client_start, project: $project, class: $class, image: $image, services: $services, env: $env, id: $id, sha: $sha, command_sha256: $cs, bundle_sha256: $bs, timeout_s: $t, argv: $argv}' \
+  --arg native "$native" --arg output_dir "$output_dir" --arg vm "$vm" --arg allow "${allow[*]-}" --arg load "${load[*]-}" \
+  --argjson argv "$argv" '{native: ($native != ""), output_dir: $output_dir, host_slots: $slots, client_pid: $client_pid, client_start: $client_start, project: $project, class: $class, image: $image, vm: $vm, allow: ($allow | split(" ")), load: ($load | split(" ")), services: $services, env: $env, id: $id, sha: $sha, command_sha256: $cs, bundle_sha256: $bs, timeout_s: $t, argv: $argv}' \
   > "$stage/manifest.json" || fallback manifest-failed
 cp "$SELF_DIR/fm-heavy-remote-runner.py" "$stage/runner.py"
 if ! jq --arg to "$output_to" --arg root "$output_root" '. + {output_to: $to, output_root: $root}' \
@@ -470,6 +479,10 @@ if [ "$rc" -ne 0 ]; then
   elif [ "$rc" -eq 13 ]; then  # the job and its services would not fit the host's docker memory
     cleanup_remote
     fallback services-do-not-fit
+  elif [ "$rc" -eq 15 ]; then  # the isolated VM is missing, stopped or not isolated: never use another one
+    echo "fm-heavy-remote: isolated VM $(grep '^refused: ' "$stage/ssh.err" | tail -1)" >&2
+    cleanup_remote
+    fallback isolation-refused
   elif [ "$rc" -eq 14 ]; then
     echo "fm-heavy-remote: native jobs require macOS without an image or services" >&2
     cleanup_remote

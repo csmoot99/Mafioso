@@ -824,4 +824,64 @@ Tests that need a database, Redis or a search engine declare `service` lines at 
 For Node projects, install Linux runtimes for the image's architecture under `~/.fm-heavy-remote/linux/runtimes/<tool>/<version>`, with the same layout and selection as the macOS runtimes above.
 The Mac home's own workers keep running their jobs on macOS through its `bin/fm-heavy.sh`; the [heavy-command configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) owns shared capacity and host-job priority.
 To enable that, update the Mac home to a Firstmate version with this support, provide `bash` and the [wrapper prerequisites](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) on its workers' PATH, and create `config/heavy-commands` in the Mac's root home so its worker instructions point at the wrapper.
-Check that `docker version` works over plain non-interactive SSH, then repeat the remote-readiness checks above for one approved container job while the destination is idle, and confirm that `~/.fm-heavy-remote` keeps only `linux/`, `runtimes/` and `cache/` afterwards.
+Check that `docker version` works over plain non-interactive SSH, then repeat the remote-readiness checks above for one approved container job while the destination is idle, and confirm that `~/.fm-heavy-remote` keeps only `linux/`, `runtimes/` and `cache/` afterwards, plus `isolated/` once an [isolated VM](#isolated-vm-for-jobs-that-need-docker-or-namespaces) is set up.
+
+### Isolated VM for jobs that need Docker or namespaces
+
+An approval with `vm=` needs a second colima VM that holds nothing else and shares only job copies and their cache, writable, and the Linux runtimes, read-only ([configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote)).
+These are operator actions, run in a shell on the Mac; no job or script performs them, and none of them stops, restarts or reconfigures the default VM.
+
+Create it:
+
+```sh
+export PATH="$PATH:/opt/homebrew/bin" XDG_CACHE_HOME="$HOME/.fm-heavy-remote/linux/runtimes"
+mkdir -p "$HOME/.fm-heavy-remote/isolated/cache" "$HOME/.fm-heavy-remote/linux/runtimes"
+docker context show
+colima start --profile fm-isolated --activate=false --template=false --ssh-config=false \
+  --runtime docker --vm-type vz --mount-type virtiofs \
+  --mount "$HOME/.fm-heavy-remote/isolated:w" --mount "$HOME/.fm-heavy-remote/linux/runtimes" \
+  --cpu 8 --memory 14 --disk 60
+printf 'kernel.apparmor_restrict_unprivileged_userns = 0\n' |
+  colima ssh --profile fm-isolated -- sudo tee /etc/sysctl.d/99-fm-heavy.conf
+colima ssh --profile fm-isolated -- sudo sysctl --system
+docker context show
+colima ssh --profile fm-isolated -- grep -E ' (virtiofs|9p) ' /proc/mounts
+```
+
+- `--activate=false` keeps the Mac's current Docker context, which every other job uses, so both `docker context show` lines must match.
+- `XDG_CACHE_HOME` matters because colima up to 0.10.1 also shares its download cache with the VM unless that cache is already inside a shared folder; the read-only one is used, so no job can change what colima later starts.
+- The `sysctl` file lifts Ubuntu's block on namespaces for ordinary users, in this VM only, and survives restarts.
+- The last command must print two lines, for `~/.fm-heavy-remote/isolated` and `~/.fm-heavy-remote/linux/runtimes`; the runner refuses jobs otherwise.
+
+The memory size fits two jobs at once, each with a measured peak of up to 6.4 GB (6 GiB) and up to 1 GiB for its own Docker daemon.
+On a 36 GiB Mac beside a 14 GiB default VM it leaves 8 GiB for macOS and native builds, and `host-slots` counts the jobs of both VMs together, so keep it at 2.
+The 8 CPUs are shared with the default VM and native builds rather than reserved.
+The 60 GiB disk grows only as it is used.
+
+Then put the images the jobs need into that VM, each approval's `image=` and `load=` images included; copying one from the default VM only reads it there:
+
+```sh
+isolated="unix://$HOME/.colima/fm-isolated/docker.sock"
+docker save <image> | docker -H "$isolated" load
+```
+
+The runner's `DIND_IMAGE` is pulled on the first job that needs it.
+
+After a Mac reboot, start the VM and, before sending jobs, remove what jobs cut off by the reboot left in it:
+
+```sh
+export PATH="$PATH:/opt/homebrew/bin" XDG_CACHE_HOME="$HOME/.fm-heavy-remote/linux/runtimes"
+isolated="unix://$HOME/.colima/fm-isolated/docker.sock"
+colima start --profile fm-isolated --activate=false
+docker -H "$isolated" container prune -f
+docker -H "$isolated" volume prune -a -f
+docker -H "$isolated" network prune -f
+```
+
+To remove it, first take the `vm=fm-isolated` options out of `config/heavy-remote` and let running jobs finish:
+
+```sh
+export PATH="$PATH:/opt/homebrew/bin"
+colima delete --profile fm-isolated --data
+rm -rf "$HOME/.fm-heavy-remote/isolated" "$HOME/.fm-heavy-remote/linux/runtimes/colima"
+```

@@ -27,7 +27,7 @@ Dependency copies persist per project under ~/.fm-heavy-remote/cache, keyed by
 lockfile/package settings and runtime versions. Each job has private modules.
 A job directory lives under ~/.fm-heavy-remote and holds manifest.json (project,
 class, job id, candidate sha, command argv and its digest, bundle digest,
-timeout, image, services and job env) and src.bundle (the candidate revision, the default-branch comparison ref and their history).
+timeout, image, services, vm, allow, load and job env) and src.bundle (the candidate revision, the default-branch comparison ref and their history).
 An explicit native manifest requires macOS, refuses images/services, and uses
 execute without Node preparation. Host slots, supervision and timeout are shared
 with container jobs. Native commands must manage only their own simulators.
@@ -64,7 +64,8 @@ start     Exits 12, having created nothing, when capacity is full or host work
           digests, clones the bundle, checks out and verifies the exact sha, then
           launches a detached guard and supervisor and prints "started". It exits
           10 on any refusal, having launched nothing, and 11 when no owner was
-          recorded in time after launch, so the job may still have started.
+          recorded in time after launch, so the job may still have started. Exits
+          13 and 15 are the refusals described under Services and Isolated VM.
 guard     Owns the slot lifetime described above; receives the command group's
           identity over a pipe independently of the supervisor's survival.
 supervise Runs the command in its own process group with cwd the checkout, output
@@ -100,17 +101,52 @@ under that cache's tools directory, so they persist across jobs. Stopping the jo
 preparation with exit 127, allowing a local retry. The container soft/hard
 open-file limits are fixed at 65536.
 
+Isolated VM: a manifest vm names a second colima profile, and the job container,
+its services and their network then live only in that VM's docker, reached through
+the socket colima reports, never the current docker context. The VM may share only
+~/.fm-heavy-remote/isolated, writable, and ~/.fm-heavy-remote/linux/runtimes,
+read-only, which the host enforces. isolated holds a cache of its own, standing in
+for linux/cache, and per job a directory with the checkout and copies of the
+manifest and runner, which the container sees as its job directory. The job
+directory itself, with the runner this host runs, the result and the log, stays
+outside the VM. The host builds the shared copy outside too, moves it in, and
+afterwards only reads preparation.json from it, following no symlink, and deletes it;
+the result's sha and tree are the ones recorded before the job could write.
+Before the job is marked started, start checks that the name is not the default
+profile, that colima (on the SSH PATH, /opt/homebrew/bin or /usr/local/bin) reports
+it running, that Lima's record on the host and the mount table inside the VM both
+show exactly those two shares, and that nothing this host runs (this runner, its
+Python, the runtimes and command-line tools) resolves into isolated. Anything else exits
+15 with the reason; the default VM is never used instead. The manifest's allow list
+is valid only with vm:
+  docker      the job gets a Docker daemon of its own: a privileged container
+              fm-heavy-<job>.docker (DIND_IMAGE, capped at 1g with no swap) that owns
+              the job's network namespace, so ports its containers publish are on the
+              job's localhost and jobs never share container names, images or ports.
+              Its socket is a volume of the same name, set as DOCKER_HOST and open to
+              the image's user; the job directory is mounted in it at the same path.
+              Each manifest load image is copied into it from the VM's docker.
+  namespaces  the job container runs without the seccomp, AppArmor and read-only
+              /proc limits, so an ordinary user can create user, network, mount and
+              process namespaces.
+A job image that cannot use what it was allowed fails preparation with exit 78.
+The VM is the boundary: a job allowed docker controls a privileged container, so it
+can reach the whole VM and all of isolated, including another job there.
+
 Services: each manifest service runs as its own container, fm-heavy-<job>-<name>,
 capped at its declared memory with no swap and given its declared env. The first
 joins a new private network fm-heavy-<job> that publishes no port; the others and
 the job container share its network namespace, so the job reaches each service on
-localhost:<port> and nothing else reaches them. The container step starts them
+localhost:<port> and nothing else reaches them. With allow=docker the job's Docker
+daemon joins that network first and every service shares its namespace instead
+(see Isolated VM). The container step starts them
 inside the supervised group, so the job's timeout and cancel cover image pulls;
 execute applies the manifest env and waits up to 180 s for every service port
-(exit 78 otherwise). start refuses with exit 13 when 6 GiB plus the services'
-memory exceeds docker's total memory. Whenever the job ends, the job container,
+(exit 78 otherwise). start refuses with exit 13 when 6 GiB plus the memory of the
+services and the job's Docker daemon exceeds docker's total memory. Whenever the job ends, the job container,
 its services and its network are removed by those exact names; no other docker
-object is ever touched.
+object is ever touched. In an isolated VM that also removes the job's Docker daemon
+with every container, image and volume in it.
 
 Only processes this job started are ever signalled: the supervisor and the command
 group are recorded with their start times in owner.json, and a pid whose start
@@ -141,6 +177,17 @@ HOST_LOCK = os.environ.get("FM_HEAVY_HOST_LOCK", "/tmp/fm-heavy.lock")
 BUSY = 12
 OUTPUT_LIMIT = 512 << 20
 OUTPUT_FILES = 4096
+ISOLATION_REFUSED = 15
+# The only directory an isolated VM can write; nothing in it is ever run on this host.
+ISOLATED = os.path.join(ROOT, "isolated")
+LINUX_RUNTIMES = os.path.join(ROOT, "linux", "runtimes")
+HOST_TOOL_DIRS = ":/opt/homebrew/bin:/usr/local/bin"
+# Multi-platform digest, so the daemon given to a job cannot change under its tag.
+DIND_IMAGE = "docker:29.5.2-dind@sha256:6b9cd914eb9c6b342c040a49a27a5eb3804453bae6ecc90f7ff96133595a95e8"
+DIND_MEMORY = "1g"
+DIND_GROUP = "2375"  # that image's docker group, which owns the socket
+DIND_DIR = "/run/fm-docker"
+DIND_HOST = "unix://" + DIND_DIR + "/docker.sock"
 
 
 def relative_parts(value):
@@ -493,15 +540,22 @@ def service_name(manifest, service):
     return container(manifest) + "-" + service["name"]
 
 
+def job_docker(manifest):
+    """The name of the job's own Docker daemon and socket volume, or None; no service name can hold a dot."""
+    return container(manifest) + ".docker" if "docker" in (manifest.get("allow") or []) else None
+
+
 def remove_container(manifest):
     """Killing the docker client does not stop its containers, so remove them and the network by name."""
-    docker = find_docker()
+    docker = docker_command(manifest)
     if not (manifest.get("image") and docker):
         return
-    services = manifest.get("services") or []
-    names = [container(manifest)] + [service_name(manifest, s) for s in reversed(services)]
-    for args in [["rm", "-f", name] for name in names] + ([["network", "rm", container(manifest)]] if services else []):
-        subprocess.run([docker, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    services, daemon = manifest.get("services") or [], job_docker(manifest)
+    names = [container(manifest)] + [service_name(manifest, s) for s in reversed(services)] + ([daemon] if daemon else [])
+    remove = ["rm", "-f"] + (["-v"] if manifest.get("vm") else [])
+    steps = [[*remove, name] for name in names] + ([["volume", "rm", daemon]] if daemon else [])
+    for args in steps + ([["network", "rm", container(manifest)]] if services or daemon else []):
+        subprocess.run([*docker, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def memory_bytes(value):
@@ -509,7 +563,101 @@ def memory_bytes(value):
 
 
 def find_docker():
-    return shutil.which("docker", path=os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin")
+    return shutil.which("docker", path=os.environ.get("PATH", "") + HOST_TOOL_DIRS)
+
+
+def shared_dir(jdir, manifest):
+    """The directory a job's container sees as its job directory (see Isolated VM in the header)."""
+    return os.path.join(ISOLATED, os.path.basename(jdir)) if manifest.get("vm") else jdir
+
+
+def read_shared_json(path):
+    """read_json for a file a VM job can replace: follow no symlink, wait on no pipe, read a bounded amount."""
+    try:
+        directory = open_directory(relative_parts(os.path.dirname(path)[1:]))
+        try:
+            fd = os.open(os.path.basename(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        finally:
+            os.close(directory)
+        with os.fdopen(fd, "rb") as handle:
+            value = json.loads(handle.read(4096)) if stat.S_ISREG(os.fstat(handle.fileno()).st_mode) else None
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def host_run_paths():
+    """What this host runs for heavy jobs, resolved, since a runtime may be a link to another directory."""
+    home = os.path.expanduser("~")
+    path = os.environ.get("PATH", "") + HOST_TOOL_DIRS
+    tools = [shutil.which(tool, path=path) for tool in ("colima", "limactl", "docker", "git", "node", "npm", "pnpm", "xcodebuild", "swift")]
+    runtimes = glob.glob(os.path.join(ROOT, "runtimes", "*", "*")) + glob.glob(os.path.join(home, ".nvm", "versions", "node", "*"))
+    return [os.path.realpath(found) for found in [__file__, sys.executable, os.path.join(ROOT, "runtimes"), LINUX_RUNTIMES, *tools, *runtimes] if found]
+
+
+def docker_command(manifest):
+    """The docker client for this job's engine, or None. A job for an isolated VM has none until its check passed."""
+    docker = find_docker()
+    if not docker or not manifest.get("vm"):
+        return [docker] if docker else None
+    isolation = read_json(os.path.join(ROOT, manifest["id"], "isolation.json"))
+    return [docker, "-H", isolation["docker_socket"]] if isolation else None
+
+
+def vm_tool(name, *args, **env):
+    path = os.environ.get("PATH", "") + HOST_TOOL_DIRS
+    tool = shutil.which(name, path=path)
+    if not tool:
+        raise ValueError("%s is not installed on this host" % name)
+    result = subprocess.run([tool, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                            env={**os.environ, "PATH": path, **env})
+    if result.returncode:
+        detail = result.stderr.strip().splitlines() or ["exit %d" % result.returncode]
+        raise ValueError("%s %s: %s" % (name, " ".join(args[:3]), detail[-1]))
+    return result.stdout
+
+
+def check_isolation(jdir, manifest):
+    """Record the isolated VM's docker socket, or raise with why the job may not use that VM (see the header)."""
+    profile, allow = manifest.get("vm") or "", manifest.get("allow") or []
+    if not profile or not manifest.get("image") or manifest.get("native") or manifest.get("output_dir"):
+        raise ValueError("Docker, namespaces and an isolated VM need a vm profile and an image, and return no output directory")
+    # colima reads "colima" and "colima-<name>" as aliases, so they could name the default profile.
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", profile) or profile == "default" or profile.startswith("colima"):
+        raise ValueError("%s is not the name of a separate VM profile" % profile)
+    if set(allow) - {"docker", "namespaces"} or (manifest.get("load") and "docker" not in allow):
+        raise ValueError("unknown permission, or images to load without docker")
+    docker_socket = json.loads(vm_tool("colima", "status", "--profile", profile, "--json")).get("docker_socket") or ""
+    if not docker_socket.startswith("unix:///") or not docker_socket.endswith("/%s/docker.sock" % profile):
+        raise ValueError("VM profile %s has no docker socket of its own (%s)" % (profile, docker_socket or "none"))
+    # What the host agreed to share, from its own record: a job could forge anything read inside the VM.
+    lima_home = os.path.join(os.path.dirname(os.path.dirname(docker_socket[len("unix://"):])), "_lima")
+    machine = json.loads(vm_tool("limactl", "list", "--json", "colima-" + profile, LIMA_HOME=lima_home))
+    shared, wanted = set(), {(ISOLATED, True), (LINUX_RUNTIMES, False)}
+    for mount in (machine.get("config") or {}).get("mounts") or []:
+        location = os.path.expanduser(mount["location"]).rstrip("/")
+        inside = (mount.get("mountPoint") or location).rstrip("/")
+        shared.add((location if inside == location else location + " as " + inside, bool(mount.get("writable"))))
+    if shared != wanted:
+        raise ValueError("VM profile %s shares %s; it must share only %s" % (profile, describe_shares(shared), describe_shares(wanted)))
+    # The running VM's own table also shows a share that record lacks, such as Rosetta's or one from an older start.
+    table = [line.split() for line in vm_tool("colima", "ssh", "--profile", profile, "--", "cat", "/proc/mounts").splitlines()]
+    mounted = {mount[1] for mount in table if len(mount) > 2 and
+               (mount[2] in ("virtiofs", "9p", "nfs", "nfs4", "cifs", "smb3") or mount[2].startswith("fuse."))}
+    if mounted != {ISOLATED, LINUX_RUNTIMES}:
+        raise ValueError("VM profile %s has %s mounted from this host; it must have only %s and %s"
+                         % (profile, ", ".join(sorted(mounted)) or "nothing", ISOLATED, LINUX_RUNTIMES))
+    writable = os.path.realpath(ISOLATED)
+    if writable != os.path.join(os.path.realpath(ROOT), "isolated") or not os.path.isdir(writable):
+        raise ValueError("%s is not a plain directory" % ISOLATED)
+    for path in host_run_paths():
+        if path == writable or path.startswith(writable + "/"):
+            raise ValueError("this host runs %s, which VM profile %s can write" % (path, profile))
+    write_json(os.path.join(jdir, "isolation.json"), {"docker_socket": docker_socket})
+
+
+def describe_shares(shares):
+    return ", ".join("%s (%s)" % (path, "writable" if writable else "read-only") for path, writable in sorted(shares)) or "nothing"
 
 
 def group_command(jdir, manifest):
@@ -521,42 +669,75 @@ def cmd_container(jdir):
     """Start the job's private network and services, then become the job container's docker client."""
     manifest = read_json(os.path.join(jdir, "manifest.json"))
     image, services = manifest["image"], manifest.get("services") or []
-    docker = find_docker()
+    docker = docker_command(manifest)
     if not docker:
         die(127, "cannot run %s: docker is not installed for image %s" % (manifest["argv"][0], image))
-    network = []
-    if services:
-        made = subprocess.run([docker, "network", "create", container(manifest)], stdin=subprocess.DEVNULL,
+    network, daemon = [], job_docker(manifest)
+    if services or daemon:
+        made = subprocess.run([*docker, "network", "create", container(manifest)], stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if made.returncode:
             die(78, "could not create network %s: %s" % (container(manifest), made.stderr.strip()))
         network = ["--network", container(manifest)]
+    if daemon:
+        start_job_docker(jdir, manifest, docker, network)
+        network = ["--network", "container:" + daemon]
     for service in services:
         env = [arg for key, value in service["env"].items() for arg in ("-e", key + "=" + value)]
-        ran = subprocess.run([docker, "run", "-d", "--name", service_name(manifest, service), "--memory", service["memory"],
+        ran = subprocess.run([*docker, "run", "-d", "--name", service_name(manifest, service), "--memory", service["memory"],
                               "--memory-swap", service["memory"], *network, *env, service["image"]],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if ran.returncode:
             die(78, "service %s did not start: %s" % (service["name"], ran.stderr.strip()))
-        network = ["--network", "container:" + service_name(manifest, services[0])]
-    os.execv(docker, job_container_argv(jdir, manifest, docker, network))
+        network = ["--network", "container:" + (daemon or service_name(manifest, services[0]))]
+    os.execv(docker[0], job_container_argv(jdir, manifest, docker, network))
+
+
+def start_job_docker(jdir, manifest, docker, network):
+    """Start the job's own Docker daemon, wait until it answers and copy in the images it was promised."""
+    name = job_docker(manifest)
+    ran = subprocess.run([*docker, "run", "-d", "--name", name, "--privileged", "--memory", DIND_MEMORY, "--memory-swap", DIND_MEMORY,
+                          *network, "-v", name + ":" + DIND_DIR, "-v", shared_dir(jdir, manifest) + ":" + jdir, DIND_IMAGE, "dockerd", "--host=" + DIND_HOST],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if ran.returncode:
+        die(78, "the job's Docker daemon did not start: %s" % ran.stderr.strip())
+    end = time.monotonic() + 60
+    while True:
+        asked = subprocess.run([*docker, "exec", name, "docker", "-H", DIND_HOST, "version"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if asked.returncode == 0:
+            break
+        if time.monotonic() > end:
+            die(78, "the job's Docker daemon did not answer: %s" % asked.stderr.strip())
+        time.sleep(0.5)
+    for image in manifest.get("load") or []:
+        save = subprocess.Popen([*docker, "save", image], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        load = subprocess.run([*docker, "exec", "-i", name, "docker", "-H", DIND_HOST, "load"], stdin=save.stdout)
+        save.stdout.close()
+        if save.wait() or load.returncode:
+            die(78, "could not copy image %s from VM profile %s into the job's Docker" % (image, manifest["vm"]))
 
 
 def job_container_argv(jdir, manifest, docker, network):
-    linux = os.path.join(ROOT, "linux")
-    for sub in ("runtimes", "cache"):
-        os.makedirs(os.path.join(linux, sub), exist_ok=True)
+    cache = os.path.join(ISOLATED if manifest.get("vm") else os.path.join(ROOT, "linux"), "cache")
+    for directory in (LINUX_RUNTIMES, cache):
+        os.makedirs(directory, exist_ok=True)
     tools = os.path.join(ROOT, "cache", "tools")
-    return [docker, "run", "--rm", "--init", "--name", container(manifest), "--memory", "6g", "--memory-swap", "6g", *network,
-            "--ulimit", "nofile=65536:65536",
+    allowed, daemon = [], job_docker(manifest)
+    if daemon:
+        allowed += ["--group-add", DIND_GROUP, "-v", daemon + ":" + DIND_DIR, "-e", "DOCKER_HOST=" + DIND_HOST]
+    if "namespaces" in (manifest.get("allow") or []):
+        allowed += [arg for limit in ("seccomp", "apparmor", "systempaths") for arg in ("--security-opt", limit + "=unconfined")]
+    return [*docker, "run", "--rm", "--init", "--name", container(manifest), "--memory", "6g", "--memory-swap", "6g", *network,
+            *allowed, "--ulimit", "nofile=65536:65536",
             "-e", "HOME=" + os.path.expanduser("~"), "-e", "GIT_CONFIG_COUNT=1",
             "-e", "PLAYWRIGHT_BROWSERS_PATH=" + os.path.join(tools, "ms-playwright"),
             "-e", "pnpm_config_store_dir=" + os.path.join(tools, "pnpm-store"),  # pnpm 11+
             "-e", "npm_config_store_dir=" + os.path.join(tools, "pnpm-store"),  # older pinned pnpm
             "-e", "npm_config_cache=" + os.path.join(tools, "npm"),
             "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*",
-            "-v", jdir + ":" + jdir, "-v", os.path.join(linux, "runtimes") + ":" + os.path.join(ROOT, "runtimes") + ":ro",
-            "-v", os.path.join(linux, "cache") + ":" + os.path.join(ROOT, "cache"),
+            "-v", shared_dir(jdir, manifest) + ":" + jdir, "-v", LINUX_RUNTIMES + ":" + os.path.join(ROOT, "runtimes") + ":ro",
+            "-v", cache + ":" + os.path.join(ROOT, "cache"),
             "-w", os.path.join(jdir, "work"), manifest["image"], "python3", os.path.join(jdir, "runner.py"), "execute", jdir]
 
 
@@ -570,6 +751,11 @@ def cmd_start(jdir):
     slot = take_host_slot(slots)
     if slot is None:
         die(BUSY, "busy: the host's heavy slot is taken or awaited")
+    if manifest.get("vm") or manifest.get("allow") or manifest.get("load"):
+        try:
+            check_isolation(jdir, manifest)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            die(ISOLATION_REFUSED, "refused: %s" % error)
     try:
         os.close(os.open(os.path.join(jdir, "started"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except FileExistsError:
@@ -592,16 +778,19 @@ def cmd_start(jdir):
             relative_parts(manifest["output_dir"])
         except ValueError as error:
             die(10, "refused: %s" % error)
-    if services:
-        docker = find_docker()
-        info = subprocess.run([docker, "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True) if docker else None
-        need = (6 << 30) + sum(memory_bytes(s["memory"]) for s in services)
+    if services or job_docker(manifest):
+        docker = docker_command(manifest)
+        info = subprocess.run([*docker, "info", "--format", "{{.MemTotal}}"], capture_output=True, text=True) if docker else None
+        need = (6 << 30) + sum(memory_bytes(s["memory"]) for s in services) + (memory_bytes(DIND_MEMORY) if job_docker(manifest) else 0)
         if info and info.returncode == 0 and info.stdout.strip().isdigit() and need > int(info.stdout):
             die(13, "refused: the job and its services need %d MiB, docker has %d MiB" % (need >> 20, int(info.stdout) >> 20))
     bundle = os.path.join(jdir, "src.bundle")
     if not os.path.isfile(bundle) or sha256_file(bundle) != manifest.get("bundle_sha256"):
         die(10, "refused: source bundle digest mismatch")
-    work = os.path.join(jdir, "work")
+    # An isolated job's copy is built here, out of the VM's reach, so nothing there can redirect these writes.
+    build = os.path.join(jdir, "share") if manifest.get("vm") else jdir
+    os.makedirs(build, exist_ok=True)
+    work = os.path.join(build, "work")
     cloned = git("clone", "-q", "--no-checkout", bundle, work)
     if cloned.returncode or git("-C", work, "checkout", "-q", "--detach", sha).returncode:
         die(10, "refused: could not check out %s: %s" % (sha, cloned.stderr.strip()))
@@ -612,6 +801,13 @@ def cmd_start(jdir):
         die(10, "refused: could not restore comparison refs: %s" % restored.stderr.strip())
     if git("-C", work, "rev-parse", "HEAD").stdout.strip() != sha:
         die(10, "refused: checkout is not %s" % sha)
+    if manifest.get("vm"):
+        # Record what was checked out: git must not run here again in a repository the job can write.
+        isolation = read_json(os.path.join(jdir, "isolation.json"))
+        write_json(os.path.join(jdir, "isolation.json"), {**isolation, "sha": sha, "tree": git("-C", work, "rev-parse", "HEAD^{tree}").stdout.strip()})
+        for name in ("manifest.json", "runner.py"):
+            shutil.copyfile(os.path.join(jdir, name), os.path.join(build, name))
+        os.rename(build, shared_dir(jdir, manifest))
     try:
         subprocess.Popen([sys.executable, os.path.abspath(__file__), "guard", jdir, str(slot)], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
@@ -811,6 +1007,22 @@ def needs_playwright(argv, package):
     return False
 
 
+def check_permissions(manifest):
+    """Fail preparation, not the project's tests, when this image or VM cannot use what the job was allowed."""
+    allow = manifest.get("allow") or []
+    if "docker" in allow:
+        with socket.socket(socket.AF_UNIX) as client:
+            try:
+                client.connect(os.environ["DOCKER_HOST"][len("unix://"):])
+            except OSError as error:
+                raise ValueError("the image's user cannot reach the job's Docker daemon: %s" % error)
+    if "namespaces" in allow:
+        made = subprocess.run(["unshare", "--user", "--map-root-user", "--net", "--mount", "--pid", "--fork", "true"],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if made.returncode:
+            raise ValueError("the job cannot create namespaces: %s" % made.stderr.strip())
+
+
 def cmd_execute(jdir):
     manifest = read_json(os.path.join(jdir, "manifest.json"))
     os.environ.update(manifest.get("env") or {})
@@ -826,6 +1038,7 @@ def cmd_execute(jdir):
                     die(78, "service %s did not open port %d" % (service["name"], service["port"]))
                 time.sleep(0.5)
     try:
+        check_permissions(manifest)
         if not manifest.get("native"):
             prepare_dependencies(os.path.join(jdir, "work"), manifest)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -859,6 +1072,7 @@ def cmd_supervise(jdir, slot, ready):
     os.set_inheritable(slot, False)
     manifest = read_json(os.path.join(jdir, "manifest.json"))
     work = os.path.join(jdir, "work")
+    isolation = read_json(os.path.join(jdir, "isolation.json")) if manifest.get("vm") else None
     stops = []
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: stops.append(1))
@@ -867,7 +1081,7 @@ def cmd_supervise(jdir, slot, ready):
     outcome, code = "exited", 127
     try:
         proc = subprocess.Popen(group_command(jdir, manifest) + [str(slot), str(ready), str(os.getpid()), proc_start(os.getpid())],
-                                cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                cwd=jdir if isolation else work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, pass_fds=(slot, ready))
     except OSError as error:
         log.write(("cannot run %s: %s\n" % (manifest["argv"][0], error)).encode())
@@ -897,7 +1111,7 @@ def cmd_supervise(jdir, slot, ready):
         if stops and outcome == "exited":
             outcome = "cancelled"
     log.close()
-    preparation = read_json(os.path.join(jdir, "preparation.json")) or {}
+    preparation = (read_shared_json if isolation else read_json)(os.path.join(shared_dir(jdir, manifest), "preparation.json")) or {}
     step = preparation.get("step", "container-start")
     if outcome in ("exited", "timeout") and code != 0 and step != "command":
         outcome = "prepare-failed"
@@ -914,8 +1128,8 @@ def cmd_supervise(jdir, slot, ready):
             output = {"directory": manifest["output_dir"], "error": str(error)}
     write_json(os.path.join(jdir, "result.json"), {
         "schema": SCHEMA, "id": manifest["id"],
-        "sha": git("-C", work, "rev-parse", "HEAD").stdout.strip(),
-        "tree": git("-C", work, "rev-parse", "HEAD^{tree}").stdout.strip(),
+        "sha": isolation["sha"] if isolation else git("-C", work, "rev-parse", "HEAD").stdout.strip(),
+        "tree": isolation["tree"] if isolation else git("-C", work, "rev-parse", "HEAD^{tree}").stdout.strip(),
         "command_sha256": manifest["command_sha256"], "bundle_sha256": manifest["bundle_sha256"],
         "outcome": outcome, "preparation_step": step, "exit_code": code, "started_at": started_at, "ended_at": int(time.time()),
         "command_started_at": preparation.get("at") if step == "command" else None,
@@ -966,7 +1180,13 @@ def cmd_cleanup(jdir):
             while alive(owner["supervisor_pid"], owner["supervisor_start"]) and time.monotonic() < end:
                 time.sleep(0.2)
         kill_group(owner)
-    remove_container(read_json(os.path.join(jdir, "manifest.json")) or {})
+    manifest = read_json(os.path.join(jdir, "manifest.json")) or {}
+    remove_container(manifest)
+    if manifest.get("vm"):
+        shared = shared_dir(jdir, manifest)
+        if os.path.islink(shared):  # a job replaced it; remove the link, never what it names
+            os.unlink(shared)
+        shutil.rmtree(shared, ignore_errors=True)
     shutil.rmtree(jdir, ignore_errors=True)
 
 

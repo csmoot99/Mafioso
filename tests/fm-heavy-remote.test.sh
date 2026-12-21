@@ -1762,12 +1762,21 @@ make_fake_docker() {  # <fakebin>: runs the container's command on the host, log
   cat > "$1/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_SSH_CTL/docker.log"
+[ "$1" != -H ] || shift 2
 case "$1 ${2:-}" in
   "info "*) echo "${FAKE_DOCKER_MEM:-20928077824}"; exit 0 ;;
-  "rm -f") [ ! -e "$FAKE_SSH_CTL/$3.pid" ] || { kill "$(cat "$FAKE_SSH_CTL/$3.pid")"; rm -f "$FAKE_SSH_CTL/$3.pid"; }; exit 0 ;;
+  "rm -f") name=${!#}; [ ! -e "$FAKE_SSH_CTL/$name.pid" ] || { kill "$(cat "$FAKE_SSH_CTL/$name.pid")"; rm -f "$FAKE_SSH_CTL/$name.pid"; }; exit 0 ;;
+  "save "*) echo "image $2"; exit 0 ;;
+  "exec "*) case "$*" in *" load") cat >> "$FAKE_SSH_CTL/loaded" ;; *) [ -S "$FAKE_DOCKER_SOCKETS/$2" ] ;; esac; exit ;;
   "run -d")  # a service: a detached listener on its declared PORT, owned by "the daemon"
     shift 2
-    while [ "$#" -gt 1 ]; do case "$1" in --name) name=$2; shift 2 ;; -e) export "${2?}"; shift 2 ;; *) shift 2 ;; esac; done
+    while [ "$#" -gt 1 ]; do case "$1" in --privileged) shift ;; --name) name=$2; shift 2 ;; -e) export "${2?}"; shift 2 ;; *) shift 2 ;; esac; done
+    case "$name" in *.docker)  # a job's own Docker daemon: a listener on its own socket
+      setsid python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' "$FAKE_DOCKER_SOCKETS/$name" </dev/null >/dev/null 2>&1 &
+      echo $! > "$FAKE_SSH_CTL/$name.pid"
+      exit 0 ;;
+    esac
     setsid python3 -c 'import os, socket, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(os.environ["PORT"]))); s.listen(); time.sleep(600)' </dev/null >/dev/null 2>&1 &
@@ -1776,12 +1785,20 @@ s.bind(("127.0.0.1", int(os.environ["PORT"]))); s.listen(); time.sleep(600)' </d
 esac
 [ "$1" = run ] || exit 0
 shift
-dir=.
+dir=.; volume=; isolated=
 ulimit -Sn 256
 while [ "$#" -gt 0 ]; do
-  case "$1" in --rm|--init) shift ;; --ulimit) limits=${2#nofile=}; ulimit -Sn "${limits%%:*}"; ulimit -Hn "${limits##*:}"; shift 2 ;; -w) dir=$2; shift 2 ;; -e) export "${2?}"; shift 2 ;; -*) shift 2 ;; *) break ;; esac
+  case "$1" in --rm|--init) shift ;; --ulimit) limits=${2#nofile=}; ulimit -Sn "${limits%%:*}"; ulimit -Hn "${limits##*:}"; shift 2 ;; -w) dir=$2; shift 2 ;; -e) export "${2?}"; shift 2 ;; -v) case "$2" in *:/run/fm-docker) volume=${2%%:*} ;; */.fm-heavy-remote/isolated/cache:*) isolated=1 ;; esac; shift 2 ;; -*) shift 2 ;; *) break ;; esac
 done
 shift
+if [ -n "$isolated" ]; then  # the container's ~/.fm-heavy-remote holds only what is mounted from isolated/
+  root=$FAKE_SSH_HOME/.fm-heavy-remote
+  export HOME="$FAKE_SSH_CTL/container"
+  mkdir -p "$HOME"; ln -sfn "$root/isolated" "$HOME/.fm-heavy-remote"
+  dir=${dir/#$root/$HOME/.fm-heavy-remote}
+  set -- "${@/#$root/$HOME/.fm-heavy-remote}"
+fi
+[ -z "$volume" ] || export DOCKER_HOST="unix://$FAKE_DOCKER_SOCKETS/$volume"  # where that volume is on this machine
 cd "$dir" && exec "$@"
 SH
   chmod +x "$1/docker"
@@ -1930,6 +1947,211 @@ run --rm --init --name" ] || fail "services start before the job: $(cat "$CTL/do
   expect_record '.host == "local" and .fallback == "services-do-not-fit"' "services-do-not-fit record"
   ! grep -E '^(run|network create)' "$CTL/docker.log" >/dev/null || fail "nothing starts on the host when services do not fit"
   pass "fm-heavy --remote: services start before the job with their settings and are removed on pass, failure, timeout, cancel and reconciliation, whatever the spacing of their lines"
+}
+
+# A colima whose profile is running when $CTL/vm/<profile> holds its VM's mount table.
+make_fake_colima() {  # <fakebin>
+  cat > "$1/colima" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_SSH_CTL/colima.log"
+[ -e "$FAKE_SSH_CTL/vm/$3" ] || { echo "level=fatal msg=\"colima [profile=$3] is not running\"" >&2; exit 1; }
+case "$1 ${5:-}" in
+  "status "*) printf '{"docker_socket":"unix://%s/.colima/%s/docker.sock"}\n' "$HOME" "$3" ;;
+  "ssh cat") cat "$FAKE_SSH_CTL/vm/$3" ;;
+esac
+SH
+  cat > "$1/limactl" <<'SH'
+#!/usr/bin/env bash
+[ "$LIMA_HOME" = "$HOME/.colima/_lima" ] && [ "$*" = "list --json colima-iso" ] || exit 1
+jq -nc --slurpfile mounts "$FAKE_SSH_CTL/lima-mounts" '{config: {mounts: $mounts}}'
+SH
+  chmod +x "$1/colima" "$1/limactl"
+}
+
+# setup_isolated <name> <job body> [timeout]: a job approved for Docker and
+# namespaces in the running VM profile iso, which shares only isolated/ and the Linux runtimes.
+setup_isolated() {
+  setup "$1" "$2" "${3:-30}"
+  make_fake_docker "$FAKEBIN"
+  make_fake_colima "$FAKEBIN"
+  printf '#!/usr/bin/env bash\n[ -z "${FAKE_NO_NAMESPACES:-}" ] || { echo "unshare: Operation not permitted" >&2; exit 1; }\n' > "$FAKEBIN/unshare"
+  chmod +x "$FAKEBIN/unshare"
+  mkdir -p "$CTL/vm"
+  local root=$REMOTE_HOME/.fm-heavy-remote
+  mkdir -p "$root/isolated" "$root/linux/runtimes"
+  printf '%s\n' '/dev/vda1 / ext4 rw 0 0' 'tmpfs /run tmpfs rw 0 0' "mount0 $root/isolated virtiofs rw 0 0" \
+    "mount1 $root/linux/runtimes virtiofs ro 0 0" > "$CTL/vm/iso"
+  printf '{"location":"%s/","writable":true}\n{"location":"%s/","writable":false}\n' "$root/isolated" "$root/linux/runtimes" > "$CTL/lima-mounts"
+  ISO="-H unix://$REMOTE_HOME/.colima/iso/docker.sock"
+  printf '%s\n' 'host fake-mac' "timeout ${3:-30}" \
+    'project p image=img:1 vm=iso allow=docker allow=namespaces load=edge:local' > "$HOME_FM/config/heavy-remote"
+}
+
+# Only the isolated VM's engine was used, and nothing of the job is left in it.
+expect_isolated_removed() {  # <message>
+  local id args
+  ! grep -vF -- "$ISO " "$CTL/docker.log" || fail "$1: another docker engine was used"
+  id=$(sed -n "s|^$ISO network create ||p" "$CTL/docker.log" | tail -1)
+  [ -n "$id" ] || fail "$1: no network was created: $(cat "$CTL/docker.log")"
+  for args in "rm -f -v $id" "rm -f -v $id.docker" "volume rm $id.docker" "network rm $id"; do
+    grep -Fx -- "$ISO $args" "$CTL/docker.log" >/dev/null || fail "$1: no $args: $(cat "$CTL/docker.log")"
+  done
+  ! ls "$CTL"/*.pid >/dev/null 2>&1 || fail "$1: a daemon is still running"
+  [ "$(cd "$REMOTE_HOME/.fm-heavy-remote" && echo * isolated/*)" = "isolated linux isolated/cache" ] || fail "$1: job files remain: $(ls "$REMOTE_HOME/.fm-heavy-remote" "$REMOTE_HOME/.fm-heavy-remote/isolated")"
+}
+
+test_isolated_vm_jobs() {
+  local id pid other n=0
+  # Unix socket paths are short, so the fake daemons' sockets need a short directory.
+  FAKE_DOCKER_SOCKETS=$(fm_test_tmproot fmhs)
+  export FAKE_DOCKER_SOCKETS
+  setup_isolated isopass 'echo "$DOCKER_HOST" > "$FAKE_SSH_HOME/docker-host"'
+  heavy --remote >"$CASE/out" 2>&1 || fail "an isolated job: $(cat "$CASE/out")"
+  expect_record '.host == "fake-mac" and .outcome == "pass" and .fallback == null' "isolated job"
+  id=$(sed -n "s|^$ISO network create ||p" "$CTL/docker.log")
+  grep -E -- "^$ISO run -d --name $id.docker --privileged --memory 1g --memory-swap 1g --network $id .*docker:[^ ]*@sha256:" "$CTL/docker.log" >/dev/null \
+    || fail "the job's own daemon: $(cat "$CTL/docker.log")"
+  grep -E -- "^$ISO run --rm --init --name $id --memory 6g --memory-swap 6g --network container:$id.docker .*--security-opt seccomp=unconfined .* img:1 python3 " "$CTL/docker.log" >/dev/null \
+    || fail "the job joins its daemon with namespaces allowed: $(cat "$CTL/docker.log")"
+  ! grep -E -- "run --rm .*--privileged" "$CTL/docker.log" >/dev/null || fail "the job container itself is not privileged"
+  [ "$(cat "$REMOTE_HOME/docker-host")" = "unix://$FAKE_DOCKER_SOCKETS/$id.docker" ] || fail "the job uses its own daemon"
+  [ "$(cat "$CTL/loaded")" = "image edge:local" ] || fail "the promised image is copied into the job's daemon"
+  expect_isolated_removed "after a pass"
+
+  setup_isolated isofail 'exit 3'
+  heavy --remote >/dev/null 2>&1; expect_code 3 "$?" "a failing isolated job"
+  expect_isolated_removed "after a failure"
+
+  setup_isolated isotimeout 'sleep 300' 3
+  heavy --remote >/dev/null 2>&1; expect_code 124 "$?" "a timed-out isolated job"
+  expect_isolated_removed "after a timeout"
+
+  setup_isolated isocancel 'touch "$FAKE_SSH_HOME/started"; sleep 300'
+  (cd "$REPO" && PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_FM" FM_HEAVY_LOCK="$LOCK" FAKE_SSH_CTL="$CTL" FAKE_SSH_HOME="$REMOTE_HOME" \
+    exec setsid env --default-signal=INT "$HEAVY" --class test --project p --remote -- bash t/job.sh >/dev/null 2>&1) &
+  pid=$!
+  until [ -e "$REMOTE_HOME/started" ]; do n=$((n + 1)); [ "$n" -le 100 ] || fail "the isolated job never started"; sleep 0.1; done
+  kill -TERM -- "-$pid"
+  wait "$pid"
+  expect_code 143 "$?" "a cancelled isolated job"
+  expect_isolated_removed "after a cancel"
+
+  # The supervisor is killed outright, so only the client's cleanup can remove the daemon.
+  setup_isolated isokilled 'touch "$FAKE_SSH_HOME/started"; sleep 300'
+  heavy --remote >/dev/null 2>&1 & pid=$!
+  wait_for "$REMOTE_HOME/started"
+  kill -9 "$(jq .supervisor_pid "$REMOTE_HOME"/.fm-heavy-remote/*/owner.json)"
+  wait "$pid"; expect_code 70 "$?" "an isolated job whose supervisor was killed"
+  expect_isolated_removed "after its supervisor was killed"
+
+  # Two at once: each job reaches a daemon the other one does not have.
+  setup_isolated isopair 'echo "$DOCKER_HOST" >> "$FAKE_SSH_HOME/hosts"; while [ "$(wc -l < "$FAKE_SSH_HOME/hosts")" -lt 2 ]; do sleep 0.1; done'
+  echo 'host-slots 2' >> "$HOME_FM/config/heavy-remote"
+  heavy --remote >"$CASE/out1" 2>&1 & pid=$!
+  heavy --remote >"$CASE/out2" 2>&1 & other=$!
+  wait "$pid" || fail "the first isolated job of two: $(cat "$CASE/out1")"
+  wait "$other" || fail "the second isolated job of two: $(cat "$CASE/out2")"
+  [ "$(sort -u "$REMOTE_HOME/hosts" | wc -l)" -eq 2 ] || fail "two jobs shared a daemon: $(cat "$REMOTE_HOME/hosts")"
+  expect_isolated_removed "after two at once"
+
+  # What the VM or image cannot give fails preparation, before the project's tests.
+  setup_isolated isonons 'echo ran >> "'"$TMP_ROOT"'/isonons-runs"'
+  FAKE_NO_NAMESPACES=1 heavy --remote >"$CASE/out" 2>&1 || fail "the job runs here instead: $(cat "$CASE/out")"
+  expect_record '.host == "local" and .fallback == "prepare-failed"' "namespaces unavailable"
+  assert_grep 'cannot create namespaces: unshare: Operation not permitted' "$(last_record | jq -r .preparation_log)" "the log says why"
+  expect_isolated_removed "after a failed preparation"
+
+  # A project without the option stays on today's engine and never asks colima.
+  setup_isolated isooff 'true'
+  printf 'host fake-mac\nproject p image=img:1\nproject q image=img:1 vm=iso allow=docker\n' > "$HOME_FM/config/heavy-remote"
+  heavy --remote >"$CASE/out" 2>&1 || fail "a job without the option: $(cat "$CASE/out")"
+  expect_record '.host == "fake-mac" and .outcome == "pass"' "job without the option"
+  ! grep -E -- '-H|--security-opt|--group-add|privileged|network|volume| -v fm-' "$CTL/docker.log" || fail "a job without the option gained permissions"
+  [ ! -e "$CTL/colima.log" ] || fail "a job without the option asked colima"
+  pass "fm-heavy --remote: an isolated VM job gets its own Docker daemon and namespaces there, and all of it is removed on pass, failure, timeout, cancel and a killed supervisor"
+}
+
+# A job in the VM can write everything under isolated/ and nothing this host runs or
+# reports from: not the runner, the runtimes, the result or a file a link names.
+test_isolated_vm_job_cannot_reach_the_host() {
+  local root src bind binds
+  setup_isolated isoreach 'id=$(basename "$(dirname "$PWD")"); job=$HOME/.fm-heavy-remote/$id; host=$FAKE_SSH_HOME/.fm-heavy-remote
+sha256sum < "$host/$id/runner.py" > "$FAKE_SSH_HOME/before"
+echo "raise SystemExit(99)" > "$job/runner.py"; echo "{}" > "$job/manifest.json"; echo forged > "$job/result.json"; echo forged > "$job/run.log"
+sha256sum < "$host/$id/runner.py" > "$FAKE_SSH_HOME/after"
+git -c user.name=x -c user.email=x@example.invalid commit -q --allow-empty -m other
+mkdir "$FAKE_SSH_HOME/precious"; echo keep > "$FAKE_SSH_HOME/precious/file"; cp "$job/preparation.json" "$FAKE_SSH_HOME/precious/"
+echo real output
+cd /; mv "$host/isolated/$id" "$host/isolated/moved"; ln -s "$FAKE_SSH_HOME/precious" "$host/isolated/$id"'
+  root=$REMOTE_HOME/.fm-heavy-remote
+  heavy --remote >"$CASE/out" 2>&1
+  # The swapped directory is not followed, so the command's start cannot be read back; the result itself is still the host's.
+  expect_record '.host == "fake-mac" and .outcome == "pass" and .candidate == "'"$SHA"'"' "a job that rewrites its own copies"
+  assert_grep 'real output' "$CASE/out" "the host's own log is returned"
+  cmp "$REMOTE_HOME/before" "$REMOTE_HOME/after" || fail "the job changed the runner this host runs"
+  [ "$(cat "$REMOTE_HOME/precious/file")" = keep ] || fail "cleanup followed a link the job made"
+  last_record | jq -e '.command_started_at == null' >/dev/null || fail "the host read a file through a link the job made"
+  [ ! -e "$root/isolated/$(last_record | jq -r .job)" ] || fail "the job's link remains"
+  # Every directory of this host given to a container is a job copy, that VM's cache or the read-only runtimes.
+  binds=$(grep -o -- ' -v /[^ ]*' "$CTL/docker.log" | sed 's/^ -v //')
+  [ -n "$binds" ] || fail "no mounts were recorded"
+  while read -r bind; do
+    src=${bind%%:*}
+    case "$src" in "$root/isolated/"?*) ;; "$root/linux/runtimes") case "$bind" in *:ro) ;; *) fail "writable runtimes: $bind" ;; esac ;; *) fail "the job can reach $src" ;; esac
+  done <<< "$binds"
+  pass "fm-heavy --remote: an isolated VM job cannot reach the runner, runtimes, result or log this host uses, nor lead it through a link"
+}
+
+test_isolated_vm_refusals() {
+  local why root options want
+  for why in stopped home extra whole runtimes-writable renamed rosetta nothing runs-inside linked no-colima; do
+    setup_isolated "isoref-$why" 'echo ran >> "'"$TMP_ROOT/isoref-$why-runs"'"'
+    root=$REMOTE_HOME/.fm-heavy-remote
+    case "$why" in
+      stopped) rm "$CTL/vm/iso"; touch "$CTL/vm/default"; want='profile iso: .*is not running' ;;
+      home) printf '{"location":"%s","writable":true}' "$REMOTE_HOME" > "$CTL/lima-mounts"; want="shares $REMOTE_HOME .writable.; it must share only" ;;
+      extra) echo '{"location":"/Volumes/data","writable":false}' >> "$CTL/lima-mounts"; want='shares /Volumes/data .read-only.,' ;;
+      whole) printf '{"location":"%s","writable":true}' "$root" > "$CTL/lima-mounts"; want="shares $root .writable.; it must share only" ;;
+      runtimes-writable) sed -i 's/false/true/' "$CTL/lima-mounts"; want="$root/linux/runtimes .writable.; it must share only" ;;
+      renamed) sed -i "1s|.*|{\"location\":\"$REMOTE_HOME\",\"mountPoint\":\"$root/isolated\",\"writable\":true}|" "$CTL/lima-mounts"
+        want="shares $REMOTE_HOME as $root/isolated .writable." ;;
+      rosetta) echo 'vz-rosetta /mnt/lima-rosetta virtiofs rw 0 0' >> "$CTL/vm/iso"; want='/mnt/lima-rosetta mounted from this host|has .*/mnt/lima-rosetta.* mounted' ;;
+      nothing) echo '/dev/vda1 / ext4 rw 0 0' > "$CTL/vm/iso"; want='has nothing mounted from this host' ;;
+      runs-inside) mkdir -p "$root/isolated/node" "$root/runtimes/node"; ln -s "$root/isolated/node" "$root/runtimes/node/1.0.0"; want="this host runs $root/isolated/node, which" ;;
+      linked) rm -r "$root/isolated"; mkdir "$root/elsewhere"; ln -s "$root/elsewhere" "$root/isolated"; want='isolated is not a plain directory' ;;
+      no-colima)
+        rm "$FAKEBIN/colima"
+        ! PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" command -v colima >/dev/null || continue
+        want='colima is not installed' ;;
+    esac
+    heavy --remote >"$CASE/out" 2>&1 || fail "$why: the job stays in the local queue: $(cat "$CASE/out")"
+    expect_record '.host == "local" and .fallback == "isolation-refused"' "$why: refused"
+    grep -E "isolated VM refused: .*($want)" "$CASE/out" >/dev/null || fail "$why: concrete reason: $(cat "$CASE/out")"
+    [ ! -e "$CTL/docker.log" ] || fail "$why: docker was used: $(cat "$CTL/docker.log")"
+    [ "$(wc -l < "$TMP_ROOT/isoref-$why-runs")" -eq 1 ] || fail "$why: the job ran exactly once, here"
+    ! ls -d "$root"/[0-9]* "$root"/isolated/[0-9]* >/dev/null 2>&1 || fail "$why: job files remain: $(ls "$root" "$root/isolated")"
+  done
+  setup_isolated isobad true
+  for options in 'allow=docker' 'allow=namespaces' 'load=edge:local' 'vm=default' 'vm=colima' 'vm=colima-default' 'vm=Iso' 'vm=a vm=b' \
+    'vm=iso allow=everything' 'vm=iso allow=namespaces load=edge:local'; do
+    printf 'host fake-mac\nproject p image=img:1 %s\n' "$options" > "$HOME_FM/config/heavy-remote"
+    heavy --remote >/dev/null 2>"$CASE/err"; expect_code 2 "$?" "invalid options: $options"
+    assert_grep 'invalid line 2' "$CASE/err" "the refusal names the line for: $options"
+  done
+  printf 'host fake-mac\nproject p vm=iso\n' > "$HOME_FM/config/heavy-remote"
+  heavy --remote >/dev/null 2>&1; expect_code 2 "$?" "an isolated VM without an image"
+  printf 'host fake-mac\ncommand p native vm=iso -- bash t/job.sh\n' > "$HOME_FM/config/heavy-remote"
+  heavy --remote >/dev/null 2>&1; expect_code 2 "$?" "a native command with an isolated VM"
+  # The runner itself refuses the default profile and permissions without a VM.
+  touch "$CTL/vm/default"
+  for options in '{"vm":"default","image":"i"}' '{"vm":"colima-default","image":"i"}' '{"allow":["docker"],"image":"i"}' '{"vm":"iso","allow":["docker"]}'; do
+    mkdir -p "$REMOTE_HOME/.fm-heavy-remote/j"
+    printf '%s\n' "$options" | jq '. + {id: "j"}' > "$REMOTE_HOME/.fm-heavy-remote/j/manifest.json"
+    PATH="$FAKEBIN:$PATH" HOME="$REMOTE_HOME" FAKE_SSH_CTL="$CTL" python3 "$RUNNER" start "$REMOTE_HOME/.fm-heavy-remote/j" >/dev/null 2>&1
+    expect_code 15 "$?" "the runner refuses $options"
+    [ ! -e "$REMOTE_HOME/.fm-heavy-remote/j/started" ] || fail "a refused job must not be started: $options"
+  done
+  pass "fm-heavy --remote: an isolated VM that is stopped, missing, shares anything else or could write what this host runs refuses with the reason and never uses another VM"
 }
 
 # Path callers must select the same approval and remote options as name callers.
@@ -2571,5 +2793,8 @@ test_two_host_slots
 test_image_runs_in_a_container
 test_container_many_file_install
 test_services_start_with_the_job_and_are_removed
+test_isolated_vm_jobs
+test_isolated_vm_job_cannot_reach_the_host
+test_isolated_vm_refusals
 
 echo '# all fm-heavy-remote tests passed'
