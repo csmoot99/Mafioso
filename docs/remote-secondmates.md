@@ -824,7 +824,7 @@ Tests that need a database, Redis or a search engine declare `service` lines at 
 For Node projects, install Linux runtimes for the image's architecture under `~/.fm-heavy-remote/linux/runtimes/<tool>/<version>`, with the same layout and selection as the macOS runtimes above.
 The Mac home's own workers keep running their jobs on macOS through its `bin/fm-heavy.sh`; the [heavy-command configuration](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) owns shared capacity and host-job priority.
 To enable that, update the Mac home to a Firstmate version with this support, provide `bash` and the [wrapper prerequisites](configuration.md#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote) on its workers' PATH, and create `config/heavy-commands` in the Mac's root home so its worker instructions point at the wrapper.
-Check that `docker version` works over plain non-interactive SSH, then repeat the remote-readiness checks above for one approved container job while the destination is idle, and confirm that `~/.fm-heavy-remote` keeps only `linux/`, `runtimes/` and `cache/` afterwards.
+Check that `docker version` works over plain non-interactive SSH, then repeat the remote-readiness checks above for one approved container job while the destination is idle, and confirm that `~/.fm-heavy-remote` keeps only `linux/`, `runtimes/` and `cache/` afterwards, plus `isolated/` once an [isolated VM](#isolated-vm-for-jobs-that-need-docker-or-namespaces) is set up.
 
 ### Isolated VM for jobs that need Docker or namespaces
 

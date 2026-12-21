@@ -137,7 +137,9 @@ Services: each manifest service runs as its own container, fm-heavy-<job>-<name>
 capped at its declared memory with no swap and given its declared env. The first
 joins a new private network fm-heavy-<job> that publishes no port; the others and
 the job container share its network namespace, so the job reaches each service on
-localhost:<port> and nothing else reaches them. The container step starts them
+localhost:<port> and nothing else reaches them. With allow=docker the job's Docker
+daemon joins that network first and every service shares its namespace instead
+(see Isolated VM). The container step starts them
 inside the supervised group, so the job's timeout and cancel cover image pulls;
 execute applies the manifest env and waits up to 180 s for every service port
 (exit 78 otherwise). start refuses with exit 13 when 6 GiB plus the memory of the
