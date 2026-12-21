@@ -466,7 +466,8 @@ source_identity() {
           trap 'rm -rf "$scratch"' EXIT
           top=$(git rev-parse --show-toplevel) || exit 1
           index=$(git rev-parse --git-path index) || exit 1
-          cp "$index" "$scratch/index" || exit 1
+          # -p: git re-reads same-timestamp files only if the index keeps its mtime.
+          cp -p "$index" "$scratch/index" || exit 1
           export GIT_INDEX_FILE=$scratch/index
           git -C "$top" add -A && git write-tree
         } 2>/dev/null) || source_tree=

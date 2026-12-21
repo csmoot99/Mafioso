@@ -399,8 +399,13 @@ test_execution_identity() {
   mkdir -p "$repo"
   git -C "$repo" init -q
   printf 'one\n' > "$repo/input"
+  # Pin the racy-git case: the later same-size edit keeps the stat data the index
+  # recorded, so only the index's own timestamp makes git re-read the content.
+  git -C "$repo" config core.trustctime false
+  touch -t 200001010000 "$repo/input"
   git -C "$repo" add input
   git -C "$repo" -c user.name="Firstmate Tests" -c user.email=tests@example.invalid commit -qm initial
+  touch -t 200001010000 "$repo/.git/index"
   log=$home/state/heavy-jobs.jsonl
   for i in 1 2; do
     ( cd "$repo" && PATH="$fakebin:$PATH" heavy "$home" "$TMP_ROOT/identity.lock" --class build --project p --phase focused -- bash -c 'exit 7' )
@@ -412,6 +417,7 @@ test_execution_identity() {
   ( cd "$repo" && PATH="$fakebin:$PATH" heavy "$home" "$TMP_ROOT/identity.lock" --class build --project p -- true 'a b' '' )
   ( cd "$repo" && PATH="$fakebin:$PATH" heavy "$home" "$TMP_ROOT/identity.lock" --class build --project p -- true a b )
   printf 'two\n' > "$repo/input"
+  touch -t 200001010000 "$repo/input"
   ( cd "$repo" && PATH="$fakebin:$PATH" heavy "$home" "$TMP_ROOT/identity.lock" --class build --project p -- bash -c 'exit 7' )
   expect_code 7 "$?" "dirty execution status"
   printf 'new\n' > "$repo/untracked"
