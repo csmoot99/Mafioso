@@ -1,0 +1,6 @@
+lima-9f5489551347c84e /Users/chris virtiofs rw,relatime 0 0
+vz-rosetta /mnt/lima-rosetta virtiofs rw,relatime 0 0
+---
+{"display_name":"colima","driver":"macOS Virtualization.Framework","arch":"aarch64","runtime":"docker","mount_type":"virtiofs","docker_socket":"unix:///Users/chris/.colima/default/docker.sock","containerd_socket":"unix:///Users/chris/.colima/default/containerd.sock","kubernetes":false,"cpu":8,"memory":15032385536,"disk":85899345920}
+
+Python 3.9.6

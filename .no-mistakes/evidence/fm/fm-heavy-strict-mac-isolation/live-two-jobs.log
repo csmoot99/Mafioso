@@ -1,0 +1,13 @@
+A exit 0
+Loaded image: edge:local
+== job A: job DOCKER_HOST=unix:///run/fm-docker/docker.sock
+web container on localhost:8080 says: hello from job A
+with both up, mine still says: hello from job A; containers I see: web 
+B exit 0
+Loaded image: edge:local
+== job B: job DOCKER_HOST=unix:///run/fm-docker/docker.sock
+web container on localhost:8080 says: hello from job B
+with both up, mine still says: hello from job B; containers I see: web 
+{"host":"fake-mac","outcome":"pass","fallback":null,"started_at":1797889270,"ended_at":1797889282}
+{"host":"fake-mac","outcome":"pass","fallback":null,"started_at":1797889270,"ended_at":1797889282}
+left in VM: containers=[] volumes=[] job-networks=[] files=[isolated isolated/cache linux ]

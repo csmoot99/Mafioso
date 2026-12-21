@@ -1,0 +1,18 @@
+Loaded image: edge:local
+== job solo: job DOCKER_HOST=unix:///run/fm-docker/docker.sock
+web container on localhost:8080 says: hello from job solo
+outside namespace, example.com: 200
+inside namespace uid=0 links: lo 
+outbound blocked inside namespace (curl exit 6)
+-- reaching for the host's files
+cat: /var/tmp/fmiso.HCIr/host/private-file: No such file or directory
+bind mount of host HOME through job docker:
+/h
+/h/.fm-heavy-remote
+/h/.fm-heavy-remote/1797889232-3565801-19841
+privileged root of job daemon, looking for secret:
+cat: can't open '/h/var/tmp/fmiso.HCIr/host/private-file': No such file or directory
+1797889232-3565801-19841
+write runtimes:
+touch: cannot touch '/var/tmp/fmiso.HCIr/host/.fm-heavy-remote/runtimes/x': Read-only file system
+exit 0

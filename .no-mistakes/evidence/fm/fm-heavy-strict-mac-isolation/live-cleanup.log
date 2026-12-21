@@ -1,0 +1,17 @@
+== failing job
+Loaded image: edge:local
+bf172f13f6e9e5e52681c80b3bf71dd7504ae690712eb3ae63acf86a3550a0e4
+exit 3
+{"host":"fake-mac","outcome":"failed","fallback":null,"exit_code":null}
+left in VM: containers=[] volumes=[] job-networks=[] files=[isolated isolated/cache linux ]
+== timed-out job
+Loaded image: edge:local
+1def5c91f8a78969f5ddd41164d653c44415399adea45b85fe05c8bc1947f874
+exit 124
+{"host":"fake-mac","outcome":"timeout","fallback":null,"exit_code":null}
+left in VM: containers=[] volumes=[] job-networks=[] files=[isolated isolated/cache linux ]
+== cancelled job
+running: fm-heavy-1797889319-3609372-29207 fm-heavy-1797889319-3609372-29207.docker 
+exit 143
+{"host":"fake-mac","outcome":"cancelled","fallback":null,"exit_code":null}
+left in VM: containers=[] volumes=[] job-networks=[] files=[isolated isolated/cache linux ]

@@ -1,0 +1,12 @@
+== job rewrites its copies and plants links
+Loaded image: edge:local
+tampering done
+fm-heavy-remote: not running on fake-mac (prepare-failed); staying in the local queue
+tampering done
+exit 7
+{"host":"local","outcome":null,"fallback":"prepare-failed","command_started_at":1797889426}
+host file after cleanup: keep
+/var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated
+/var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux
+/var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated/cache
+/var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes

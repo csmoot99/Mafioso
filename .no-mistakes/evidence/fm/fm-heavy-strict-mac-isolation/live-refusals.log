@@ -1,0 +1,52 @@
+== VM shares the whole host home (today's Mac layout)
+fm-heavy-remote: isolated VM refused: VM profile iso shares /var/tmp/fmiso.HCIr/host (writable); it must share only /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (read-only)
+fm-heavy-remote: not running on fake-mac (isolation-refused); staying in the local queue
+job ran; host=DESKTOP-NKCLCNH DOCKER_HOST=unset
+exit 0
+{"host":"local","outcome":null,"fallback":"isolation-refused"}
+try: no matches found: /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/[0-9]*
+containers in lab VM: 0; leftover job dirs: 0
+== VM with one extra read-only share
+fm-heavy-remote: isolated VM refused: VM profile iso shares /var/tmp/fmiso.HCIr/home as /extra (read-only), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (read-only); it must share only /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (read-only)
+fm-heavy-remote: not running on fake-mac (isolation-refused); staying in the local queue
+job ran; host=DESKTOP-NKCLCNH DOCKER_HOST=unset
+exit 0
+{"host":"local","outcome":null,"fallback":"isolation-refused"}
+try: no matches found: /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/[0-9]*
+containers in lab VM: 0; leftover job dirs: 0
+== VM shares all of .fm-heavy-remote writable
+fm-heavy-remote: isolated VM refused: VM profile iso shares /var/tmp/fmiso.HCIr/host/.fm-heavy-remote (writable); it must share only /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (read-only)
+fm-heavy-remote: not running on fake-mac (isolation-refused); staying in the local queue
+job ran; host=DESKTOP-NKCLCNH DOCKER_HOST=unset
+exit 0
+{"host":"local","outcome":null,"fallback":"isolation-refused"}
+try: no matches found: /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/[0-9]*
+containers in lab VM: 0; leftover job dirs: 0
+== runtimes shared writable
+fm-heavy-remote: isolated VM refused: VM profile iso shares /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (writable); it must share only /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/isolated (writable), /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/linux/runtimes (read-only)
+fm-heavy-remote: not running on fake-mac (isolation-refused); staying in the local queue
+job ran; host=DESKTOP-NKCLCNH DOCKER_HOST=unset
+exit 0
+{"host":"local","outcome":null,"fallback":"isolation-refused"}
+try: no matches found: /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/[0-9]*
+containers in lab VM: 0; leftover job dirs: 0
+== isolated VM stopped
+fm-heavy-remote: isolated VM refused: colima status --profile iso: colima [profile=iso] is not running
+fm-heavy-remote: not running on fake-mac (isolation-refused); staying in the local queue
+job ran; host=DESKTOP-NKCLCNH DOCKER_HOST=unset
+exit 0
+{"host":"local","outcome":null,"fallback":"isolation-refused"}
+try: no matches found: /var/tmp/fmiso.HCIr/host/.fm-heavy-remote/[0-9]*
+containers in lab VM: 0; leftover job dirs: 0
+== vm=default
+fm-heavy.sh: malformed /var/tmp/fmiso.HCIr/home/config/heavy-remote: invalid line 4 (see --help)
+exit 2
+== vm=colima
+fm-heavy.sh: malformed /var/tmp/fmiso.HCIr/home/config/heavy-remote: invalid line 4 (see --help)
+exit 2
+== vm=colima-default
+fm-heavy.sh: malformed /var/tmp/fmiso.HCIr/home/config/heavy-remote: invalid line 4 (see --help)
+exit 2
+== allow= without vm=
+fm-heavy.sh: malformed /var/tmp/fmiso.HCIr/home/config/heavy-remote: invalid line 4 (see --help)
+exit 2
