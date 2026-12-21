@@ -1377,10 +1377,10 @@ For example:
 command web-app image=web-app-test:1 vm=fm-isolated allow=docker allow=namespaces load=web-edge:local -- npm run check
 ```
 
-Before such a job starts, the runner checks on the destination that the profile is running, is not the default profile and shares only `~/.fm-heavy-remote` with the host.
+Before such a job starts, the runner checks on the destination that the profile is running, is not the default profile and shares only `~/.fm-heavy-remote/isolated`, writable, and `~/.fm-heavy-remote/linux/runtimes`, read-only, and that nothing the destination runs lies inside the writable one.
 Otherwise nothing runs on the destination: the reason is printed and the job joins the normal local queue with `fallback` set to `isolation-refused`.
-The VM keeps such a job away from the rest of the Mac's files and from the default VM's containers.
-It is not a barrier against hostile code: a job allowed Docker can reach everything inside that VM and change all of `~/.fm-heavy-remote`, where the Mac itself runs the shipped runner and native jobs' runtimes, so allow it only for trusted project code.
+The VM is the boundary: a job allowed Docker can reach everything inside that VM and change everything in `isolated`, including another job running there, but not the runner, runtimes, results or tools the destination itself uses.
+`isolated/cache` replaces `linux/cache` for these jobs, at the same path inside the container, so a file an approval's `env=` names under `~/.fm-heavy-remote/cache` must also be placed there.
 Approvals without `vm=` keep using the default VM with no added permission.
 [Isolated VM setup](remote-secondmates.md#isolated-vm-for-jobs-that-need-docker-or-namespaces) owns the operator commands, and the [runner's header](../bin/fm-heavy-remote-runner.py) owns the check and the container settings.
 A job whose 6 GB cap plus its services' memory exceeds the destination docker's memory is not started there and runs locally; `bin/fm-heavy.sh` and `bin/fm-heavy-remote-runner.py` headers own the exact syntax and container mechanics.
