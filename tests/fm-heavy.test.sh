@@ -3,7 +3,8 @@
 # wrapper runs a command on a private slot lock (never the machine's real one),
 # leaves its environment and stdin alone, propagates its exit status, appends one
 # record per job, including jobs killed while running or queued, records
-# unavailable values as null, honours config/host-test-slots, and the summary
+# unavailable values as null, honours config/host-test-slots, admits waiting jobs
+# in arrival order with a priority class and a time-limited short lane, and the summary
 # reports queue wait against run time per project and class. Also the brief rule
 # that points workers at the wrapper. The real systemd scope cases are skipped
 # where systemd-run cannot create user scopes.
@@ -32,8 +33,13 @@ make_unscoped_systemd_run() {  # <dir>
   fakebin=$(fm_fakebin "$1")
   cat > "$fakebin/systemd-run" <<'SH'
 #!/usr/bin/env bash
-while [ "$#" -gt 0 ]; do case "$1" in --user|--scope|-q) shift ;; -p) shift 2 ;; --unit=*) shift ;; *) break ;; esac; done
-exec "$@"
+limit=()
+while [ "$#" -gt 0 ]; do case "$1" in
+  --user|--scope|-q|--unit=*) shift ;;
+  -p) case "$2" in RuntimeMaxSec=*) limit=(timeout -k 10 "${2#*=}") ;; esac; shift 2 ;;
+  *) break ;;
+esac; done
+exec ${limit[@]+"${limit[@]}"} "$@"
 SH
   chmod +x "$fakebin/systemd-run"
   printf '%s\n' "$fakebin"
@@ -459,6 +465,170 @@ test_execution_identity() {
   pass "fm-heavy: full argv and tree identity, reattachment exclusion, failure timing and bounded execution counts"
 }
 
+# Queues a job that appends <name> to <order file>, and returns once it waits.
+# JOB is its wrapper's process group.
+queue_job() {  # <home> <lock> <order file> <name> [flags...]
+  local home=$1 lock=$2 order=$3 name=$4 tries=0
+  shift 4
+  heavy_group "$home" "$lock" --class test --task "$name" "$@" -- bash -c 'echo "$1" >> "$2"' _ "$name" "$order" >/dev/null 2>&1
+  JOB=$!
+  until grep -qx "$name" "$lock.waiting/$JOB" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -le 100 ] || fail "$name never queued"
+    sleep 0.1
+  done
+}
+
+expect_order() {  # <order file> <names> <message>
+  [ "$(paste -sd' ' "$1" 2>/dev/null)" = "$2" ] || fail "$3: expected $2, got $(paste -sd' ' "$1")"
+}
+
+test_queue_is_first_come_first_served() {
+  local home other fakebin lock order name pids='' first second
+  home=$(make_home fair)
+  other=$(make_home fair-other)
+  fakebin=$(make_unscoped_systemd_run "$TMP_ROOT/fair-bin")
+  lock=$TMP_ROOT/fair.lock
+  order=$TMP_ROOT/fair.order
+  printf '2\n' | tee "$home/config/host-test-slots" > "$other/config/host-test-slots"
+  hold_lock "$lock" 120; first=$!
+  hold_lock "$lock.2" 120; second=$!
+  wait_for_lock_held "$lock"; wait_for_lock_held "$lock.2"
+  # Jobs of two homes share one queue; only the second slot frees, so they run one by one.
+  for name in a b c d e f; do
+    case $name in b|e) PATH="$fakebin:$PATH" queue_job "$other" "$lock" "$order" "$name" ;;
+      *) PATH="$fakebin:$PATH" queue_job "$home" "$lock" "$order" "$name" ;; esac
+    pids="$pids $JOB"
+    # A waiter that dies without cleaning up leaves its ticket and marker behind.
+    [ "$name" != c ] || kill -KILL -- "-$JOB"
+  done
+  kill "$second"
+  for name in $pids; do wait "$name"; done 2>/dev/null
+  expect_order "$order" "a b d e f" "arrival order across two homes, past a killed waiter"
+  jq -se 'length == 3 and all(.slot == 2)' "$home/state/heavy-jobs.jsonl" >/dev/null \
+    || fail "the freed slot must take the queue: $(cat "$home/state/heavy-jobs.jsonl")"
+  kill "$first"; wait "$first" "$second" 2>/dev/null
+  pass "fm-heavy: a free slot goes to the longest waiting job, across homes and past a killed waiter"
+}
+
+test_every_free_slot_is_filled_in_order() {
+  local home fakebin lock name pids='' first second tries=0
+  home=$(make_home fill)
+  fakebin=$(make_unscoped_systemd_run "$TMP_ROOT/fill-bin")
+  lock=$TMP_ROOT/fill.lock
+  printf '2\n' > "$home/config/host-test-slots"
+  hold_lock "$lock" 60; first=$!
+  hold_lock "$lock.2" 60; second=$!
+  wait_for_lock_held "$lock"; wait_for_lock_held "$lock.2"
+  for name in a b c; do
+    PATH="$fakebin:$PATH" heavy_group "$home" "$lock" --class test --task "$name" -- \
+      bash -c ': > "$1.$2"; until [ -e "$1.go" ]; do sleep 0.1; done' _ "$TMP_ROOT/fill" "$name"
+    pids="$pids $!"
+    until grep -qx "$name" "$lock.waiting/$!" 2>/dev/null; do
+      tries=$((tries + 1)); [ "$tries" -le 300 ] || fail "$name never queued"; sleep 0.1
+    done
+  done
+  kill "$first" "$second"
+  wait_for_file "$TMP_ROOT/fill.a"
+  wait_for_file "$TMP_ROOT/fill.b"
+  sleep 2.5
+  [ ! -e "$TMP_ROOT/fill.c" ] || fail "a third job ran on two slots"
+  : > "$TMP_ROOT/fill.go"
+  for name in $pids; do wait "$name" || fail "a queued job failed"; done
+  wait "$first" "$second" 2>/dev/null
+  [ -e "$TMP_ROOT/fill.c" ] || fail "the third job must run once a slot frees"
+  [ -z "$(ls "$lock.tickets")$(ls "$lock.waiting")" ] || fail "finished jobs leave no ticket or marker"
+  pass "fm-heavy: two free slots go to the first two waiting jobs"
+}
+
+# After a reboot the lock directory may still hold tickets, and their pids may
+# belong to other processes: only the kernel lock says whether a waiter lives.
+test_stale_tickets_do_not_block() {
+  local home fakebin lock
+  home=$(make_home stale)
+  fakebin=$(make_unscoped_systemd_run "$TMP_ROOT/stale-bin")
+  lock=$TMP_ROOT/stale.lock
+  mkdir "$lock.tickets" "$lock.waiting"
+  printf 'old\n' > "$lock.waiting/$$"
+  printf '10 - %s\n' "$TMP_ROOT/gone" > "$lock.tickets/0.0000000001"
+  : > "$lock.tickets/1.0000000009"
+  PATH="$fakebin:$PATH" timeout 20 env FM_HOME="$home" FM_HEAVY_LOCK="$lock" "$HEAVY" --class test -- true \
+    || fail "a stale ticket with a live process at its pid blocked the queue"
+  [ -z "$(ls "$lock.tickets")" ] || fail "stale tickets must be removed: $(ls "$lock.tickets")"
+  pass "fm-heavy: tickets left by a reboot block nobody, even when their pid is in use again"
+}
+
+test_priority_jobs_go_first() {
+  local home fakebin lock order name pids='' holder
+  home=$(make_home priority)
+  fakebin=$(make_unscoped_systemd_run "$TMP_ROOT/priority-bin")
+  lock=$TMP_ROOT/priority.lock
+  order=$TMP_ROOT/priority.order
+  hold_lock "$lock" 120; holder=$!
+  wait_for_lock_held "$lock"
+  for name in a b P1 P2; do
+    case $name in P*) PATH="$fakebin:$PATH" queue_job "$home" "$lock" "$order" "$name" --priority ;;
+      *) PATH="$fakebin:$PATH" queue_job "$home" "$lock" "$order" "$name" ;; esac
+    pids="$pids $JOB"
+  done
+  kill "$holder"
+  for name in $pids; do wait "$name" || fail "a queued job failed"; done
+  wait "$holder" 2>/dev/null
+  expect_order "$order" "P1 P2 a b" "priority jobs first, each group in arrival order"
+  pass "fm-heavy: --priority jobs go ahead of ordinary ones, first come first served among themselves"
+}
+
+test_short_lane() {
+  local home fakebin lock log full short bad
+  home=$(make_home short)
+  fakebin=$(make_unscoped_systemd_run "$TMP_ROOT/short-bin")
+  lock=$TMP_ROOT/short.lock
+  log=$home/state/heavy-jobs.jsonl
+  for bad in '' 2 '2 0' '0 5' '2 5 1' '2 x'; do
+    [ -z "$bad" ] || printf '%s\n' "$bad" > "$home/config/heavy-short-lane"
+    PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --short -- true 2>"$TMP_ROOT/short.err"
+    expect_code 2 "$?" "short lane config '$bad'"
+    assert_grep "config/heavy-short-lane" "$TMP_ROOT/short.err" "the refusal names the file"
+  done
+  printf '1 3\n' > "$home/config/heavy-short-lane"
+  PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --short --remote -- true 2>/dev/null
+  expect_code 2 "$?" "--short with --remote"
+  [ ! -s "$log" ] || fail "a refused short job must not write a record"
+
+  hold_lock "$lock" 60; full=$!
+  wait_for_lock_held "$lock"
+  PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --task quick --short -- bash -c 'exit 7'
+  expect_code 7 "$?" "a short job runs while every full slot is held and keeps its exit status"
+  # The limit counts run time only, so the second job survives waiting for the first.
+  PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --task long --short -- \
+    bash -c ': > "$1"; trap "exit 0" TERM; sleep 60 & wait' _ "$TMP_ROOT/short.started" 2>"$TMP_ROOT/short.err" &
+  short=$!
+  wait_for_file "$TMP_ROOT/short.started"
+  PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --task next --short -- true || fail "the next short job"
+  wait "$short"
+  expect_code 124 "$?" "a short job past its limit, even one that exits 0 when stopped"
+  assert_grep "ended the job at the short lane's 3 second limit" "$TMP_ROOT/short.err" "the limit is explained"
+  jq -se '(map({(.task): .}) | add) as $r | length == 3 and $r.long.exit == 124 and $r.long.run_s < 30
+    and $r.next.exit == 0 and $r.next.wait_s >= 1 and all(.slot == 1)' "$log" >/dev/null \
+    || fail "short lane records: $(cat "$log")"
+  kill "$full"; wait "$full" 2>/dev/null
+
+  if systemd-run --user --scope -q true 2>/dev/null; then
+    heavy "$home" "$lock" --class test --task real --short -- \
+      bash -c 'setsid sleep 61 & echo $! > "$1"; sleep 60' _ "$TMP_ROOT/short.child" 2>"$TMP_ROOT/short.err"
+    expect_code 124 "$?" "the limit in a real scope"
+    ! kill -0 "$(cat "$TMP_ROOT/short.child")" 2>/dev/null || fail "the limit must end every process of the job"
+    tail -1 "$log" | jq -e '.exit == 124 and (.peak_memory_bytes | type) == "number"' >/dev/null \
+      || fail "a limited job keeps its counters: $(tail -1 "$log")"
+  fi
+  pass "fm-heavy: --short has its own slots and ends a job at the configured limit"
+}
+
+test_queue_is_first_come_first_served
+test_every_free_slot_is_filled_in_order
+test_stale_tickets_do_not_block
+test_priority_jobs_go_first
+test_short_lane
 test_execution_identity
 test_record_and_exit_status
 test_command_runs_as_by_hand

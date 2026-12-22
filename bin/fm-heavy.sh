@@ -2,7 +2,7 @@
 # fm-heavy.sh - run one heavy command on this machine's shared test slot and
 # record where its time went.
 #
-# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--remote] [--output-dir <relative-dir> --output-to <absolute-dir>] [--phase <label>] [--reattach] -- <command> [args...]
+# usage: fm-heavy.sh --class test|build|e2e|image [--task <id>] [--project <name-or-path>] [--priority] [--short | --remote | --remote-only] [--output-dir <relative-dir> --output-to <absolute-dir>] [--phase <label>] [--reattach] -- <command> [args...]
 #
 # The command runs exactly as workers ran it by hand before this wrapper:
 #   flock -o /tmp/fm-heavy.lock systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=0 <command>
@@ -14,12 +14,33 @@
 #
 # Slots: config/host-test-slots in the root Firstmate home holds one positive
 # integer, the number of heavy commands this machine admits at once. Absent
-# means 1, which is the blocking single lock above. A larger number tries slot
-# locks /tmp/fm-heavy.lock, /tmp/fm-heavy.lock.2, ... and retries every two
-# seconds while all are held. A malformed file refuses the run instead of
+# means 1, the single lock above. A larger number adds slot locks
+# /tmp/fm-heavy.lock.2, /tmp/fm-heavy.lock.3, ... A malformed file refuses the run instead of
 # guessing. This is the host limit only: coding agents per project are
 # config/project-capacity, and workers inside one test run are each project's
 # own runner flag (docs/configuration.md "Heavy commands and concurrency").
+#
+# Queue: every job takes a numbered ticket, <lock>.tickets/<0|1>.<number>, on
+# arrival, and a free slot goes to the oldest live one; waiting jobs look every two
+# seconds. --priority, for jobs firstmate names, takes a 0 ticket: ahead of every
+# ordinary (1) ticket, first come first served among themselves. No running job is
+# stopped for one. A ticket is live only while its wrapper holds the kernel lock on
+# it, so a waiter that was killed, crashed or lost to a reboot never blocks anyone,
+# whatever process has its pid now; the next arrival removes such files. The queue
+# belongs to the lock path, so every home on the machine shares it. A ticket holds
+# "<may run here><may run on the host> <host or -> <sample file>": the host's slots
+# are given out in the same order among the jobs that may use them, and a job keeps
+# its place while it checks the host but holds nobody up once the host has accepted
+# it (wait_until in its sample). Direct users of the slot locks are outside the queue.
+#
+# Short lane: --short runs the job on its own slots, <lock>.short, <lock>.short.2, ...,
+# with their own queue and waiting markers, so it never waits for a full slot or takes
+# one. config/heavy-short-lane in the root home holds two positive integers, the
+# number of short slots and the limit in seconds; --short refuses to run when the file is
+# absent or malformed. A job still running at the limit is ended with its whole scope
+# (SIGTERM, then SIGKILL after 10 seconds), says so on stderr and exits 124. Waiting
+# does not count toward the limit. Short jobs always stay on this machine, and need
+# systemd-run to enforce the limit, so macOS has no short lane.
 #
 # Record: each job appends one JSON line to state/heavy-jobs.jsonl in the root
 # Firstmate home (shared by every local home, like the lock). Fields: task,
@@ -106,8 +127,8 @@
 # go first: a job is sent only while capacity is free and none of the host's jobs
 # waits for it, and no running job of either kind is stopped for another. Each job
 # waiting for a local slot leaves a <lock>.waiting/<pid> marker for that check,
-# holding the job's --task (an empty line without one). Markers do not guarantee
-# admission order; bin/fm-bearings-snapshot.sh owns their checks projection.
+# holding the job's --task (an empty line without one). Tickets, not markers, decide
+# admission order; bin/fm-bearings-snapshot.sh owns the markers' checks projection.
 # An approved container job the host cannot take yet because it is busy,
 # unreachable or still running an unknown job waits for a local slot while it
 # keeps checking: the remote slot every two seconds, the host itself every
@@ -130,9 +151,13 @@
 # returned after the command exits, pass or fail; output errors reject a passing
 # command and only warn on a failed one, which keeps its own exit status.
 # Timed-out (even mid-run), cancelled and never-started commands return no output.
-# Native jobs never fall back to local execution. Busy client
+# --remote-only is --remote for a job that must never run here, container jobs
+# included: it waits for the host, with no admission limit, while the host is busy,
+# unreachable or running an unknown job. Any other reason the host cannot take it is
+# rejected (65) with the reason in fallback, instead of joining the local queue.
+# Native jobs never fall back to local execution either. Busy client
 # lanes, a busy host, earlier running jobs and temporary host unreachability retry
-# in the same queue loop, remotely only. Admission waits at most the configured
+# in the same queue loop, remotely only. Without --remote-only their admission waits at most the configured
 # timeout (default 900 seconds), then returns queue-timeout (76) without execution;
 # the host command has its own timeout using that same setting. Other preparation
 # refusals and failed evidence checks reject the attempt (65).
@@ -175,7 +200,8 @@
 # FM_HEAVY_REMOTE_RECHECK is the seconds between host checks for a queued job (30).
 #
 # Exit status: the command's, 128+n when the wrapper was signalled, 2 on a usage
-# or configuration error, or 69 when a required tool is missing. A remote
+# or configuration error, 69 when a required tool is missing, or 124 when a --short
+# job reached its time limit. A remote
 # job that did not pass exits with its outcome's status from bin/fm-heavy-remote.sh.
 set -u
 
@@ -194,7 +220,9 @@ LOGS_KEPT=200
 if [ "${1:-}" = --stage-scoped ]; then
   unit=$2 sample=$3
   shift 3
-  trap : HUP INT TERM
+  stopped=
+  trap : HUP INT
+  trap 'stopped=1' TERM
   command_started=$(date +%s)
   "$@"
   rc=$?
@@ -207,14 +235,15 @@ if [ "${1:-}" = --stage-scoped ]; then
       cpu=$(awk '$1 == "usage_usec" { print $2 }' "/sys/fs/cgroup$cg/cpu.stat" 2>/dev/null)
       ;;
   esac
-  printf 'peak=%s\ncpu=%s\ncommand_started_at=%s\ncommand_ended_at=%s\ncommand_exit=%s\n' \
-    "$peak" "$cpu" "$command_started" "$command_ended" "$rc" > "$sample"
+  printf 'peak=%s\ncpu=%s\ncommand_started_at=%s\ncommand_ended_at=%s\ncommand_exit=%s\nstopped=%s\n' \
+    "$peak" "$cpu" "$command_started" "$command_ended" "$rc" "$stopped" > "$sample"
   exit "$rc"
 fi
 
 usage() { sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
 class=; task=; project=; remote=; phase=; reattach=; output_dir=; output_to=; output_requested=
+priority=; short=; wait_remote=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -222,6 +251,9 @@ while [ "$#" -gt 0 ]; do
     --task) task=${2:-}; shift 2 || break ;;
     --project) project=${2:-}; shift 2 || break ;;
     --remote) remote=1; shift ;;
+    --remote-only) remote=1; wait_remote=1; shift ;;
+    --priority) priority=1; shift ;;
+    --short) short=1; shift ;;
     --output-dir) output_requested=1; output_dir=${2:-}; shift 2 || break ;;
     --output-to) output_requested=1; output_to=${2:-}; shift 2 || break ;;
     --phase) phase=${2:-}; shift 2 || break ;;
@@ -234,6 +266,7 @@ case "$class" in test|build|e2e|image) ;; *)
   echo "fm-heavy.sh: --class must be test, build, e2e or image" >&2; exit 2 ;;
 esac
 [ "$#" -gt 0 ] || { echo "fm-heavy.sh: no command after --" >&2; exit 2; }
+[ -z "$short" ] || [ -z "$remote" ] || { echo "fm-heavy.sh: --short jobs run on this machine only" >&2; exit 2; }
 for tool in flock jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "fm-heavy.sh: $tool is required" >&2; exit 69; }
 done
@@ -242,6 +275,7 @@ if ! command -v systemd-run >/dev/null 2>&1; then
   [ "$(uname -s)" = Darwin ] || { echo "fm-heavy.sh: systemd-run is required" >&2; exit 69; }
   scoped=
 fi
+[ -z "$short" ] || [ -n "$scoped" ] || { echo "fm-heavy.sh: --short needs systemd-run" >&2; exit 69; }
 
 # shellcheck source=/dev/null # Isolated in this subshell; linted as its own root.
 root=$(. "$(dirname "$SELF")/fm-wake-lib.sh" && fm_firstmate_root_home) || {
@@ -276,6 +310,14 @@ if [ -e "$root/config/host-test-slots" ]; then
   slots=${tokens[*]:-}
   case "$slots" in ''|*[!0-9]*|0*|?????*)
     echo "fm-heavy.sh: config/host-test-slots must hold one positive integer" >&2; exit 2 ;; esac
+fi
+short_limit=
+if [ -n "$short" ]; then
+  tokens=()
+  [ ! -r "$root/config/heavy-short-lane" ] || read -r -d '' -a tokens < "$root/config/heavy-short-lane"
+  [[ ${tokens[*]-} =~ ^([1-9][0-9]{0,3})\ ([1-9][0-9]{0,4})$ ]] || {
+    echo "fm-heavy.sh: --short needs config/heavy-short-lane holding two positive integers: slots and seconds" >&2; exit 2; }
+  slots=${BASH_REMATCH[1]}; short_limit=${BASH_REMATCH[2]}
 fi
 
 rhost=; rslots=; rtimeout=; rimage=; offload=; approved=; rconf=$root/config/heavy-remote; rproblem=
@@ -440,8 +482,9 @@ elif [ -e "$rconf" ]; then
   rslots=${rslots:-1}
 fi
 
-remote_only=$output_requested
+remote_only=$output_requested$wait_remote
 [ -z "$approved" ] || remote_only+=${sel_native:-}
+[ -z "$short" ] || offload=
 
 # Keep argv boundaries and empty arguments; use the platform's SHA-256 tool.
 sha256() {
@@ -478,13 +521,15 @@ source_identity() {
 }
 source_head=; source_tree=; source_dirty=; source_sha=
 
-lock=${FM_HEAVY_LOCK:-/tmp/fm-heavy.lock}
+lock=${FM_HEAVY_LOCK:-/tmp/fm-heavy.lock}${short:+.short}
+tickets=$lock.tickets; ticket=
+here=1; [ -z "$remote_only" ] || here=0
 log="$root/state/heavy-jobs.jsonl"
 cmd=$(basename -- "$1")
 requested=$(date +%s)
 unit="fm-heavy-$$-$requested"
 sample=$(mktemp)
-trap 'rm -f "$sample" "$lock.waiting/$$"' EXIT
+trap 'rm -f "$sample" "$lock.waiting/$$" ${ticket:+"$ticket"}' EXIT
 mkdir -p "$root/state"
 preparation_step=; preparation_log=; slot=; started=; signal=; waiter=; host=; fallback=
 sget() { sed -n "s/^$1=//p" "$sample" 2>/dev/null | tail -1; }
@@ -566,7 +611,7 @@ record() {  # <exit status, empty when the command never started>
 # the queue run in the background and this shell waits on them.
 interruptible() {
   local rc
-  "$@" &
+  "$@" 19>&- &
   waiter=$!
   wait "$waiter"
   rc=$?
@@ -629,10 +674,62 @@ trap 'on_signal 1' HUP
 trap 'on_signal 2' INT
 trap 'on_signal 15' TERM
 
+# The queue; the header owns the ticket contract. Descriptor 19 holds this job's
+# ticket, and no child inherits it, so the ticket dies with this shell.
+ticket_live() {  # <ticket>
+  { ! flock -n -s 3; } 3<"$1"
+} 2>/dev/null
+
+# One in-place write of a fixed width, so a reader never sees half a ticket.
+mark_ticket() {  # <may run here: 0|1> <may run on the host: 0|1>
+  printf '%s%s %s %s\n' "$1" "$2" "${rhost:--}" "$sample" 1<>"$ticket"
+}
+
+join_queue() {
+  local t number next=1
+  [ -d "$tickets" ] || mkdir "$tickets" 2>/dev/null
+  exec 9>>"$tickets/.lock" || { echo "fm-heavy.sh: cannot open $tickets" >&2; exit 2; }
+  interruptible flock 9 || { echo "fm-heavy.sh: cannot lock $tickets" >&2; exit 2; }
+  for t in "$tickets"/[01].*; do
+    [ -e "$t" ] || continue
+    if ticket_live "$t"; then
+      number=$((10#${t##*.}))
+      [ "$number" -lt "$next" ] || next=$((number + 1))
+    else
+      rm -f "$t"
+    fi
+  done
+  ticket=$tickets/$([ -n "$priority" ] && echo 0 || echo 1).$(printf '%010d' "$next")
+  { exec 19>"$ticket" && flock 19 && mark_ticket "$here" 0; } || {
+    echo "fm-heavy.sh: cannot take a ticket in $tickets" >&2; exit 2; }
+  exec 9>&-
+}
+
+leave_queue() {
+  rm -f "$ticket"
+  exec 19>&-
+  ticket=
+}
+
+first_in_line() {  # local|remote
+  local t roles dest their_sample
+  for t in "$tickets"/[01].*; do
+    [[ $t < $ticket ]] || return 0
+    { read -r roles dest their_sample; } 2>/dev/null <"$t" || continue
+    case "$1:$roles:$dest" in
+      local:1?:*|remote:?1:"$rhost") ;;
+      *) continue ;;
+    esac
+    ! grep -q '^wait_until=' "$their_sample" 2>/dev/null || continue
+    ! ticket_live "$t" || return 1
+  done
+}
+
 # Try local slots without waiting before automatic offload. Keep the acquired
 # descriptor through execution so another caller cannot steal the free slot.
 try_local() {
   local i=1 slot_lock
+  first_in_line local || return 1
   while [ "$i" -le "$slots" ]; do
     slot_lock=$lock; [ "$i" -gt 1 ] && slot_lock=$lock.$i
     exec 9>>"$slot_lock" || { echo "fm-heavy.sh: cannot open $slot_lock" >&2; exit 2; }
@@ -649,6 +746,7 @@ remote_recheck=0
 queue_deadline=$((SECONDS + ${rtimeout:-900}))
 try_remote() {
   local lane lane_lock
+  first_in_line remote || { fallback=${fallback:-destination-busy}; return; }
   lane=1
   while [ "$lane" -le "$rslots" ]; do
     lane_lock=$lock.remote.$rhost
@@ -658,7 +756,7 @@ try_remote() {
       started=$(date +%s)  # signals now belong to the driver
       run_captured "$REMOTE" --host "$rhost" --host-slots "$rslots" --timeout "$rtimeout" --sample "$sample" \
         --project "$project" --class "$class" ${rimage:+--image "$rimage"} ${remote_opts[@]+"${remote_opts[@]}"} \
-        --state-dir "$root/state/heavy-remote" -- "$@"
+        --state-dir "$root/state/heavy-remote" -- "$@" 19>&-
       rc=$?
       preparation_step=$(sget preparation_step)
       preparation_log=$(sget preparation_log)
@@ -680,20 +778,24 @@ try_remote() {
   fallback=destination-busy
 }
 
+join_queue
 if [ -z "$remote" ] && [ -n "$offload" ] && [ -n "$approved" ]; then
   try_local || remote=1
 fi
-[ -z "$remote" ] || try_remote "$@"
+if [ -n "$remote" ]; then
+  mark_ticket "$here" 1
+  try_remote "$@"
+fi
 
-# A job the host may still take polls both destinations; every other job keeps
-# the blocking single-slot path and its signal handling, and multiple slots retry.
+# A job the host may still take polls both destinations; every other job polls the
+# local slots.
 # A waiting job leaves a marker beside the lock, so a remote job offered to this
 # machine (bin/fm-heavy-remote-runner.py) yields to it.
 if [ -z "$slot" ] && [ -z "$remote_only" ]; then
   { [ -d "$lock.waiting" ] || mkdir "$lock.waiting" 2>/dev/null; } && printf '%s\n' "$task" > "$lock.waiting/$$"
 fi
 while [ -z "$slot" ]; do
-  if [ -n "$remote_only" ] && [ "$SECONDS" -ge "$queue_deadline" ]; then
+  if [ -n "$remote_only" ] && [ -z "$wait_remote" ] && [ "$SECONDS" -ge "$queue_deadline" ]; then
     echo "fm-heavy.sh: remote admission timed out waiting for $rhost ($fallback)" >&2
     host=$rhost
     printf 'command_not_started=true\noutcome=queue-timeout\n' >> "$sample"
@@ -706,16 +808,19 @@ while [ -z "$slot" ]; do
       interruptible sleep 2
       ;;
     *)
-      if [ "$slots" -eq 1 ]; then
-        exec 9>>"$lock" || { echo "fm-heavy.sh: cannot open $lock" >&2; exit 2; }
-        interruptible flock 9 && slot=1
-      else
-        try_local || interruptible sleep 2
+      if [ -n "$remote_only" ]; then
+        echo "fm-heavy.sh: $rhost cannot take this remote-only job ($fallback)" >&2
+        host=$rhost
+        printf 'command_not_started=true\noutcome=rejected\n' >> "$sample"
+        finish 65
       fi
+      [ -z "$remote" ] || { remote=; mark_ticket 1 0; }
+      try_local || interruptible sleep 2
       ;;
   esac
 done
 rm -f "$lock.waiting/$$"
+leave_queue
 
 # The command stays in the foreground so it keeps stdin and default signal
 # handling. run_captured closes the lock descriptor in the command, so a process
@@ -723,11 +828,19 @@ rm -f "$lock.waiting/$$"
 source_identity
 started=$(date +%s)
 if [ -n "$scoped" ]; then
+  limit_opts=()
+  [ -z "$short" ] || limit_opts=(-p "RuntimeMaxSec=$short_limit" -p TimeoutStopSec=10 -p CollectMode=inactive-or-failed)
   run_captured systemd-run --user --scope -q -p "MemoryMax=$MEMORY_MAX" -p MemorySwapMax=0 \
-    --unit="$unit" "$SELF" --stage-scoped "$unit" "$sample" "$@"
+    ${limit_opts[@]+"${limit_opts[@]}"} --unit="$unit" "$SELF" --stage-scoped "$unit" "$sample" "$@"
 else
   run_captured "$@"
 fi
 rc=$?
+# Stopped at the limit: the scope stage saw the stop, or was killed before it could say.
+if [ -n "$short" ] && [ $(($(date +%s) - started)) -ge "$short_limit" ] \
+  && { [ -n "$(sget stopped)" ] || [ -z "$(sget command_exit)" ]; }; then
+  echo "fm-heavy.sh: ended the job at the short lane's $short_limit second limit (config/heavy-short-lane); run a longer job without --short" >&2
+  rc=124
+fi
 [ -z "$signal" ] || rc=$((128 + signal))
 finish "$rc"

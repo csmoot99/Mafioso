@@ -1261,17 +1261,19 @@ Firstmate cannot see which part of a worker's life uses the resource, so the num
 
 ## Heavy commands and concurrency (config/host-test-slots, config/heavy-commands, config/heavy-remote)
 
-Three separate limits bound test load, and none stands in for another.
+Four separate limits bound test load, and none stands in for another.
 
 | Limit | Owner | Default |
 |---|---|---|
 | Coding agents per project | `config/project-capacity` ("Project capacity" above) | uncapped |
 | Heavy commands at once on this machine (host test slots) | `config/host-test-slots` | 1 |
+| Short jobs at once, beside the slots above | `config/heavy-short-lane` | none: `--short` refuses |
 | Test-runner workers inside one job | each project's own runner flag (for example Vitest `--maxWorkers`, Playwright workers) | the project's own setting |
 
 Firstmate enforces only the first, at spawn.
 The host limit is cooperative: it binds only commands a worker runs through `bin/fm-heavy.sh`, and briefs tell workers to do that only when `config/heavy-commands` is present.
-The third is documented here and never enforced.
+The short lane is bound the same way.
+The last is documented here and never enforced.
 With the flag set, raising agents does not raise test concurrency, because those heavy commands queue for a slot.
 Without it, more agents can mean more test runs at once, so set the flag before raising project capacity on a machine that must run one heavy command at a time.
 
@@ -1291,6 +1293,15 @@ On macOS a job takes the same slot lock without a memory scope, so its record ha
 `config/host-test-slots` is one positive integer in the root home.
 Absent means 1, the single machine-wide lock; a malformed file refuses the run.
 The default is the owner's standing PC rule of one heavy command at a time, so change it only from measured peaks in the log.
+
+Waiting jobs are admitted first come, first served, across every home on the machine and for the remote destination's slots too.
+`--priority` puts a job ahead of the ordinary ones, for work Firstmate names.
+A waiter that was killed or lost to a reboot never holds up the queue; the wrapper's header owns the ticket mechanism.
+
+`config/heavy-short-lane` in the root home turns on `--short`, a lane for quick jobs with its own slots and queue.
+It holds two positive integers, the number of short slots and the time limit in seconds, for example `2 600`.
+A job still running at the limit is ended with a message and exit status 124, and time spent waiting does not count.
+Each short job has its own 6 GB memory cap, so count the short slots together with the full ones when sizing memory.
 
 The optional presence flag `config/heavy-commands` makes `bin/fm-brief.sh` add a "Heavy commands" rule to ship and scout briefs that points workers at the wrapper.
 The flag is machine-wide like the slot and the log: it is read from the root home, so it covers workers spawned by every local secondmate, and a copy in a secondmate home has no effect.
@@ -1326,6 +1337,7 @@ Workers launched by local secondmates use that same root configuration for the c
 It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer enabled; [runtime verification](verification/runtime-backends.md#codex-remote-source-authorization) records the consent checks and their limits.
 Container approvals cover test and e2e; build is also eligible with a matching native command approval and explicit `--remote`, while container builds and image jobs stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
+`--remote-only` does the same for a job that must never run on this machine: it waits for the destination for as long as that takes, and ends as rejected when the destination cannot take it for a reason waiting does not clear.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
 Without `offload`, container execution on the destination still requires `--remote`.
 The destination's capacity is independent of local capacity; `host-slots 2` permits two concurrent jobs including its own heavy jobs, while omission retains one job at a time.
