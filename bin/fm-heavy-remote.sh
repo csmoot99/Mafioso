@@ -61,9 +61,9 @@
 # created (snapshot-failed), an earlier job is still running there or the host
 # cannot prepare the job, the sample gets
 # fallback=<reason> and the exit status is 0, so the caller keeps the command in
-# its local queue. A verified prepare-failed result adds preparation_step and
-# preparation_log (the retained, verified run.log) only after remote cleanup
-# succeeds; a refusal before launch may have neither field.
+# its local queue (bin/fm-heavy.sh rejects a --remote-only job instead). A verified
+# prepare-failed result adds preparation_step and preparation_log
+# (the retained, verified run.log) only after remote cleanup succeeds; a refusal before launch may have neither field.
 # A command failure, even exit 78, stays failed.
 # A signalled script ends cancelled instead.
 #

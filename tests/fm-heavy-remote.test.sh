@@ -1179,10 +1179,10 @@ hold_local() {
 release_local() { exec 4>&-; }
 
 observe_local_queue() {
-  # Report entry to the blocking local queue without relying on scheduler timing.
+  # Report each try for a local slot without relying on scheduler timing.
   cat > "$FAKEBIN/flock" <<'SH'
 #!/usr/bin/env bash
-[ "$*" != 9 ] || touch "$FAKE_SSH_CTL/local-waiting"
+[ "$*" != "-n 9" ] || touch "$FAKE_SSH_CTL/local-waiting"
 SH
   printf 'exec %q "$@"\n' "$(command -v flock)" >> "$FAKEBIN/flock"
   chmod +x "$FAKEBIN/flock"
@@ -1350,6 +1350,89 @@ test_queued_job_signal_runs_nowhere() {
   [ ! -e "$CASE/ran" ] || fail "a signalled job must not run"
   [ ! -s "$CTL/log" ] || fail "a signalled job must not reach the host"
   pass "fm-heavy: a signal while a job checks both queues stops it before it runs anywhere"
+}
+
+# Queues a job in the background once it holds a ticket; $! is the wrapper's subshell.
+queue_heavy() {  # <tickets expected> [args before --]
+  local n=0 want=$1
+  shift
+  heavy "$@" >"$CASE/out.$want" 2>&1 3>&- 4>&- 5>&- &
+  until [ "$(find "$LOCK.tickets" -name '[01].*' 2>/dev/null | wc -l)" -eq "$want" ]; do
+    n=$((n + 1)); [ "$n" -le 100 ] || fail "job $want never took a ticket"; sleep 0.1
+  done
+}
+
+test_queue_order_with_remote_jobs() {
+  local a b c pid
+  # The oldest waiter gets the local slot even though the host could take it too,
+  # and jobs waiting for the host go in arrival order.
+  setup mixedorder 'echo "$HOME" >> "$ORDER"; sleep 0.5'
+  export ORDER=$CASE/order
+  hold_local; hold_remote
+  queue_heavy 1 --remote --task both; a=$!
+  queue_heavy 2 --task here; b=$!
+  queue_heavy 3 --remote-only --task there; c=$!
+  sleep 2.5
+  [ ! -s "$LOG" ] || fail "nothing may run while both are held: $(cat "$LOG")"
+  release_local
+  wait "$a" || fail "oldest job: $(cat "$CASE/out.1")"
+  wait "$b" || fail "second job: $(cat "$CASE/out.2")"
+  jq -se 'map(.task) == ["both", "here"] and all(.host == "local")' "$LOG" >/dev/null || fail "local order: $(cat "$LOG")"
+  queue_heavy 2 --remote-only --task last; b=$!
+  queue_heavy 3 --remote-only --priority --task urgent; a=$!
+  release_remote
+  for pid in "$a" "$b" "$c"; do wait "$pid" || fail "remote jobs: $(cat "$CASE"/out.*)"; done
+  jq -se '.[2:] | map(.task) == ["urgent", "there", "last"] and all(.host == "fake-mac")' "$LOG" >/dev/null \
+    || fail "remote order: $(cat "$LOG")"
+  unset ORDER
+
+  # A job the host is already running keeps its ticket but holds up nobody here.
+  setup remoterunning 'if [ "$HOME" = "$FAKE_SSH_HOME" ]; then touch "$HOME/started"; until [ -e "$HOME/release" ]; do sleep 0.1; done; fi'
+  queue_heavy 1 --remote; a=$!
+  wait_for "$REMOTE_HOME/started"
+  timeout 20 env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_FM" FM_HEAVY_LOCK="$LOCK" "$HEAVY" --class test -- true \
+    || fail "a job running on the host must not block the local slot"
+  : > "$REMOTE_HOME/release"
+  wait "$a" || fail "remote job: $(cat "$CASE/out.1")"
+  pass "fm-heavy: local and remote slots each go to the oldest job that can use them"
+}
+
+test_remote_only_container_jobs() {
+  local obstacle pid
+  for obstacle in client host unreachable; do
+    # The configured timeout does not limit the wait for the host.
+    setup "remote-only-$obstacle" 'if [ "$HOME" != "$FAKE_SSH_HOME" ]; then touch "$LOCAL_RAN"; fi' 3
+    export LOCAL_RAN=$CASE/local-ran
+    observe_remote_checks
+    case "$obstacle" in
+      client) hold_remote ;;
+      host) hold_host ;;
+      unreachable) rule down drop '^true$' -1 ;;
+    esac
+    FM_HEAVY_REMOTE_RECHECK=0 heavy --remote-only > "$CASE/out" 2>&1 3>&- 4>&- 5>&- & pid=$!
+    wait_for_recheck
+    sleep 4
+    [ ! -s "$LOG" ] || fail "a remote-only job must keep waiting ($obstacle): $(cat "$LOG")"
+    case "$obstacle" in
+      client) release_remote ;;
+      host) release_host ;;
+      unreachable) rm "$CTL/rules/down" ;;
+    esac
+    wait "$pid" || fail "remote-only after $obstacle: $(cat "$CASE/out")"
+    expect_record '.host == "fake-mac" and .outcome == "pass" and .wait_s >= 3' "remote-only after $obstacle"
+    assert_absent "$LOCAL_RAN" "a remote-only job never runs here"
+  done
+  # A reason that waiting cannot clear ends the job instead of running it here.
+  setup remote-only-refused 'touch "$LOCAL_RAN"'
+  mkdir "$REPO/sub"
+  (cd "$REPO/sub" && PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_FM" FM_HEAVY_LOCK="$LOCK" FAKE_SSH_CTL="$CTL" \
+    FAKE_SSH_HOME="$REMOTE_HOME" "$HEAVY" --class test --project p --remote-only -- bash t/job.sh) >"$CASE/out" 2>&1
+  expect_code 65 "$?" "a remote-only job the host cannot take"
+  assert_grep "cannot take this remote-only job (not-repository-root)" "$CASE/out" "the refusal gives the reason"
+  expect_record '.host == "fake-mac" and .outcome == "rejected" and .entry_kind == "not-started" and .fallback == "not-repository-root"' "refused remote-only record"
+  heavy --remote-only --class build >"$CASE/out" 2>&1; expect_code 2 "$?" "an unapproved remote-only build"
+  unset LOCAL_RAN
+  pass "fm-heavy --remote-only: a container job waits for the host and never runs here"
 }
 
 make_node_project() {
@@ -2279,25 +2362,27 @@ test_native_build_class() {
 
 test_remote_only_transfer_retry() {
   local mode opts
-  for mode in native output; do
+  for mode in native output container; do
     setup "remote-transfer-$mode" 'if [ "$HOME" != "$FAKE_SSH_HOME" ]; then echo local > "$FAKE_SSH_CTL/local-ran"; exit 99; fi; echo ran >> "$HOME/runs"; mkdir pictures; echo picture > pictures/receipt.png' 20
-    opts=()
+    opts=(--remote)
     if [ "$mode" = native ]; then
       mock_host_platform darwin
       sed -i 's/command p --/command p native --/' "$HOME_FM/config/heavy-remote"
+    elif [ "$mode" = container ]; then
+      opts=(--remote-only)
     else
       native_approval
-      opts=(--output-dir pictures --output-to "$HOME_FM/data/t/pictures")
+      opts=(--remote --output-dir pictures --output-to "$HOME_FM/data/t/pictures")
     fi
     rule partial partial 'tar -xf' 1 'd=$(printf "%s" "$CMD" | sed -n "s/.*mkdir -p \([^ ]*\) .*/\1/p"); mkdir -p "$d"; head -c 100 "$RUNNER_SRC" > "$d/runner.py"'
-    FM_HEAVY_REMOTE_RECHECK=0 heavy --remote "${opts[@]}" > "$CASE/out" 2>&1 || fail "remote-only retry after interrupted upload: $(cat "$CASE/out")"
+    FM_HEAVY_REMOTE_RECHECK=0 heavy "${opts[@]}" > "$CASE/out" 2>&1 || fail "remote-only retry after interrupted upload: $(cat "$CASE/out")"
     expect_record '.host == "fake-mac" and .outcome == "pass"' "upload retry succeeds remotely"
     [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "interrupted upload never duplicates command"
     assert_absent "$CTL/local-ran" "interrupted upload never runs locally"
     expect_host_clean "partial upload and completed scratch cleaned"
     if [ "$mode" = output ]; then assert_grep picture "$HOME_FM/data/t/pictures/receipt.png" "pictures return after upload retry"; fi
   done
-  pass "fm-heavy: native and output jobs retry a verified absent interrupted upload remotely without duplicate execution"
+  pass "fm-heavy: native, output and --remote-only container jobs retry a verified absent interrupted upload remotely without duplicate execution"
 }
 
 test_output_rejection_keeps_execution_evidence() {
@@ -2780,6 +2865,8 @@ test_scoped_offload
 test_bad_config_refuses_only_offload
 test_queued_job_moves_to_the_freed_host
 test_queued_job_signal_runs_nowhere
+test_queue_order_with_remote_jobs
+test_remote_only_container_jobs
 test_precommand_cancellation_classification
 test_dependency_cache_and_failures
 test_each_project_runs_on_its_pinned_runtimes
