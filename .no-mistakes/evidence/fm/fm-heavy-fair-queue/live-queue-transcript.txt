@@ -1,0 +1,80 @@
+=== S1 arrival order, 1 slot, 12 jobs, running job holds slot
+tickets while waiting: 1.0000000001 1.0000000002 1.0000000003 1.0000000004 1.0000000005 1.0000000006 1.0000000007 1.0000000008 1.0000000009 1.0000000010 1.0000000011 1.0000000012
+start order: run0 j01 j02 j03 j04 j05 j06 j07 j08 j09 j10 j11 j12
+max concurrent: 1
+=== S2 priority jumps the queue, running job not stopped
+tickets: 0.0000000005 0.0000000006 1.0000000001 1.0000000002 1.0000000003 1.0000000004
+start order: running FIX1 FIX2 a b c d
+running start 1797917074.546633326 running end 1797917080.552142240
+running	0	0
+FIX1	0	6
+FIX2	0	9
+a	0	10
+b	0	12
+c	0	14
+d	0	16
+=== S3 dead waiters (KILL, TERM, INT) never block; stale tickets after reboot
+/tmp/fmq-lab.cGkyzo/drive.sh: line 32: 2231502 Killed                     setsid env --default-signal=INT "$H" --class test --task "$n" "$@" -- bash -c 'echo "$1 start $(date +%s.%N)" >>"$2"; sleep "${DUR:-0.3}"; echo "$1 end $(date +%s.%N)" >>"$2"' _ "$n" "$D/order" > $D/$n.out 2>&1
+TERM waiter exit 143
+INT waiter exit 130
+tickets after kills: 1.0000000001 1.0000000004 1.0000000005
+start order: live1 live2
+after stale priority ticket: exit 0 in 1s; tickets left: []
+=== S4 40 simultaneous arrivals from 2 homes, 2 slots
+finished in 39s; starts=40 distinct=40 max concurrent=2
+records: home=20 home2=20; tickets left: []
+=== S5 short lane
+fm-heavy.sh: --short needs config/heavy-short-lane holding two positive integers: slots and seconds
+no config: exit 2
+config '2': exit 2
+config '0 5': exit 2
+config '1 x': exit 2
+fm-heavy.sh: --short jobs run on this machine only
+--short --remote-only: exit 2
+quick short job while full slot held: exit 7 after 0s
+/home/work/.no-mistakes/worktrees/5f69104d19ce/01MAE33NC2H5EAP94Q0WFAYBPR/bin/fm-heavy.sh: line 627: 2320661 Killed                     "$@" 1>&5 2>&6 5>&- 6>&- 7>&- 8>&- 9>&-
+fm-heavy.sh: ended the job at the short lane's 5 second limit (config/heavy-short-lane); run a longer job without --short
+TERM-ignoring job with detached child: exit 124 after 16s
+detached child gone
+!! s1a never queued
+!! s1b never queued
+!! s1c never queued
+short FCFS: s1a s1b s1c; max concurrent 1 (each 3s of 5s limit; waiting not counted)
+/home/work/.no-mistakes/worktrees/5f69104d19ce/01MAE33NC2H5EAP94Q0WFAYBPR/bin/fm-heavy.sh: line 241: 2383826 Killed                     "$@"
+over memory cap: exit 137
+command's own 124: exit 124 stderr=[]
+=== S5b short lane: own FCFS queue, waiting not counted, signals, full slot untouched
+short start order: s1a s1b s1c; max concurrent 1
+signalled short job: exit 143
+command's own 124: exit 124 stderr=[]
+s1a	0	3	3	1
+s1b	0	6	3	1
+s1c	0	10	3	1
+sig	143	0	5	1
+own124	124	1	0	1
+=== S6 remote-only against an unreachable host (real ssh)
+after 20s (timeout 3s): still waiting; records=0; tickets: 1.0000000001
+ordinary job behind it: exit 0 in 0s
+cancel: exit 143
+output: fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+fm-heavy-remote: not running on fmq-no-such-host.invalid (unreachable); staying in the local queue
+{"task":"local1","host":"local","exit":0,"outcome":null,"fallback":null,"entry_kind":"execution"}
+{"task":"only","host":"local","exit":null,"outcome":null,"fallback":"unreachable","entry_kind":"not-started"}
+--- plain --remote keeps the admission timeout
+exit 0 after 1s: ran
+--- reason waiting cannot clear
+fm-heavy-remote: not running on fmq-no-such-host.invalid (not-repository-root); staying in the local queue
+fm-heavy.sh: fmq-no-such-host.invalid cannot take this remote-only job (not-repository-root)
+exit 65
+fm-heavy.sh: --remote command/class is not approved for this project
+unapproved command: exit 2
+{"host":"fmq-no-such-host.invalid","exit":65,"outcome":"rejected","fallback":"not-repository-root"}
+tickets left: []
