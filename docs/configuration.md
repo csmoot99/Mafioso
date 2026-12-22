@@ -1301,6 +1301,7 @@ A waiter that was killed or lost to a reboot never holds up the queue; the wrapp
 `config/heavy-short-lane` in the root home turns on `--short`, a lane for quick jobs with its own slots and queue.
 It holds two positive integers, the number of short slots and the time limit in seconds, for example `2 600`.
 A job still running at the limit is ended with a message and exit status 124, and time spent waiting does not count.
+Short jobs never go to the SSH destination, and macOS has no short lane because it cannot enforce the limit.
 Each short job has its own 6 GB memory cap, so count the short slots together with the full ones when sizing memory.
 
 The optional presence flag `config/heavy-commands` makes `bin/fm-brief.sh` add a "Heavy commands" rule to ship and scout briefs that points workers at the wrapper.
@@ -1337,7 +1338,7 @@ Workers launched by local secondmates use that same root configuration for the c
 It adds no exec-policy allow rule and leaves the sandbox and automatic reviewer enabled; [runtime verification](verification/runtime-backends.md#codex-remote-source-authorization) records the consent checks and their limits.
 Container approvals cover test and e2e; build is also eligible with a matching native command approval and explicit `--remote`, while container builds and image jobs stay local.
 `--remote` explicitly requests the destination first and refuses an unapproved command or class.
-`--remote-only` does the same for a job that must never run on this machine: it waits for the destination for as long as that takes, and ends as rejected when the destination cannot take it for a reason waiting does not clear.
+`--remote-only` does the same for a job that must never run on this machine: it waits for the destination for as long as that takes, and ends as rejected, instead of taking any local fallback described below, when the destination cannot take it for a reason waiting does not clear.
 With `offload`, an approved job tries the destination automatically when every local slot is busy and the destination is free, without changing worker commands or instructions.
 Without `offload`, container execution on the destination still requires `--remote`.
 The destination's capacity is independent of local capacity; `host-slots 2` permits two concurrent jobs including its own heavy jobs, while omission retains one job at a time.
@@ -1378,7 +1379,7 @@ Output also returns when the command ran and exited non-zero, so a failed run ke
 Missing or invalid output rejects a command that passed.
 Timed-out commands, including one killed mid-run at the timeout, and runs that never started (refused, unapproved, unreachable) return no output.
 Native jobs wait and retry only the destination while client lanes or host capacity are busy, an earlier job is still running, or the host is temporarily unreachable.
-The [entry point](../bin/fm-heavy.sh) owns their bounded admission timeout and distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
+The [entry point](../bin/fm-heavy.sh) owns their admission timeout, which `--remote-only` removes, and the distinct `queue-timeout` outcome; genuine preparation refusals and failed evidence checks still reject, and these jobs never run locally.
 A `service <name> <image> <port> <memory> [KEY=VALUE...]` line declares a service container that starts beside each such job in a private network of its own, reachable only by that job on `localhost:<port>`, and is removed with the job; services are never shared or kept between jobs.
 An approval may add `vm=<profile>` to run its container and services in a separate colima VM on the destination instead of the default one, and only then `allow=docker`, `allow=namespaces` and `load=<ref>`.
 `allow=docker` gives each job a Docker daemon of its own, so jobs running at once can use the same container names and ports; `load=<ref>` copies an image from that VM into it, because it starts empty.
