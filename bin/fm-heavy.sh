@@ -22,7 +22,7 @@
 #
 # Queue: every job takes a numbered ticket, <lock>.tickets/<0|1>.<number>, on
 # arrival, and a free slot goes to the oldest live one; waiting jobs look every two
-# seconds. --priority, for jobs firstmate names, takes a 0 ticket: ahead of every
+# seconds. --priority, only for jobs firstmate names (a worker never chooses it), takes a 0 ticket: ahead of every
 # ordinary (1) ticket, first come first served among themselves. No running job is
 # stopped for one. A ticket is live only while its wrapper holds the kernel lock on
 # it, so a waiter that was killed, crashed or lost to a reboot never blocks anyone,
@@ -468,6 +468,7 @@ if [ -n "$output_requested" ]; then
 fi
 [ -z "${sel_native:-}" ] || [ -z "$approved" ] || [ -n "$remote" ] || {
   echo "fm-heavy.sh: native-approved command needs --remote" >&2; exit 2; }
+[ -z "$short" ] || offload=
 if [ -n "$rproblem" ]; then
   if [ -n "$remote" ] || { [ -n "$offload" ] && [ -n "$approved" ]; }; then
     echo "fm-heavy.sh: $rproblem" >&2; exit 2
@@ -484,7 +485,6 @@ fi
 
 remote_only=$output_requested$wait_remote
 [ -z "$approved" ] || remote_only+=${sel_native:-}
-[ -z "$short" ] || offload=
 
 # Keep argv boundaries and empty arguments; use the platform's SHA-256 tool.
 sha256() {
@@ -761,6 +761,8 @@ try_remote() {
       preparation_step=$(sget preparation_step)
       preparation_log=$(sget preparation_log)
       fallback=$(sget fallback)
+      # An upload cut off by a lost connection; the driver proved the job absent.
+      [ "$wait_remote:$fallback" != 1:transfer-failed ] || fallback=unreachable
       if [ -z "$fallback" ]; then
         host=$rhost
         [ -z "$signal" ] || rc=$((128 + signal))

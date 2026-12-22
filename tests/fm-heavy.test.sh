@@ -594,6 +594,12 @@ test_short_lane() {
   PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --short --remote -- true 2>/dev/null
   expect_code 2 "$?" "--short with --remote"
   [ ! -s "$log" ] || fail "a refused short job must not write a record"
+  # A short job never uses the host, so a bad remote config only warns.
+  printf 'host fake-mac\nproject demo\noffload\nsurprise 1\n' > "$home/config/heavy-remote"
+  PATH="$fakebin:$PATH" heavy "$home" "$lock" --class test --project demo --short -- true 2>"$TMP_ROOT/short.err" \
+    || fail "a malformed remote config refused a short job: $(cat "$TMP_ROOT/short.err")"
+  rm "$home/config/heavy-remote"
+  : > "$log"
 
   hold_lock "$lock" 60; full=$!
   wait_for_lock_held "$lock"

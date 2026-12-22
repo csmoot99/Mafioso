@@ -2362,25 +2362,27 @@ test_native_build_class() {
 
 test_remote_only_transfer_retry() {
   local mode opts
-  for mode in native output; do
+  for mode in native output container; do
     setup "remote-transfer-$mode" 'if [ "$HOME" != "$FAKE_SSH_HOME" ]; then echo local > "$FAKE_SSH_CTL/local-ran"; exit 99; fi; echo ran >> "$HOME/runs"; mkdir pictures; echo picture > pictures/receipt.png' 20
-    opts=()
+    opts=(--remote)
     if [ "$mode" = native ]; then
       mock_host_platform darwin
       sed -i 's/command p --/command p native --/' "$HOME_FM/config/heavy-remote"
+    elif [ "$mode" = container ]; then
+      opts=(--remote-only)
     else
       native_approval
-      opts=(--output-dir pictures --output-to "$HOME_FM/data/t/pictures")
+      opts=(--remote --output-dir pictures --output-to "$HOME_FM/data/t/pictures")
     fi
     rule partial partial 'tar -xf' 1 'd=$(printf "%s" "$CMD" | sed -n "s/.*mkdir -p \([^ ]*\) .*/\1/p"); mkdir -p "$d"; head -c 100 "$RUNNER_SRC" > "$d/runner.py"'
-    FM_HEAVY_REMOTE_RECHECK=0 heavy --remote "${opts[@]}" > "$CASE/out" 2>&1 || fail "remote-only retry after interrupted upload: $(cat "$CASE/out")"
+    FM_HEAVY_REMOTE_RECHECK=0 heavy "${opts[@]}" > "$CASE/out" 2>&1 || fail "remote-only retry after interrupted upload: $(cat "$CASE/out")"
     expect_record '.host == "fake-mac" and .outcome == "pass"' "upload retry succeeds remotely"
     [ "$(wc -l < "$REMOTE_HOME/runs")" -eq 1 ] || fail "interrupted upload never duplicates command"
     assert_absent "$CTL/local-ran" "interrupted upload never runs locally"
     expect_host_clean "partial upload and completed scratch cleaned"
     if [ "$mode" = output ]; then assert_grep picture "$HOME_FM/data/t/pictures/receipt.png" "pictures return after upload retry"; fi
   done
-  pass "fm-heavy: native and output jobs retry a verified absent interrupted upload remotely without duplicate execution"
+  pass "fm-heavy: native, output and --remote-only container jobs retry a verified absent interrupted upload remotely without duplicate execution"
 }
 
 test_output_rejection_keeps_execution_evidence() {
