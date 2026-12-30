@@ -2985,3 +2985,10 @@ A live lock, a missing `lsof`, any failed check, or any other fetch failure keep
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## Steering-inbox doorbell recovery
+
+On Herdr Claude panes, an unsubmitted doorbell can be recovered when the entire input between matching solid rules is a recognized prefix of the pending message’s doorbell.
+Other drafts and input containing an internal blank row are preserved.
+Recovery presses Enter only when the busy check permits it, with at most one retry after a fresh matching read.
+The [steering-inbox regression](../tests/fm-task-inbox.test.sh) covers clipping, ownership and draft preservation.
