@@ -2992,3 +2992,8 @@ On Herdr Claude panes, an unsubmitted doorbell can be recovered when the entire 
 Other drafts and input containing an internal blank row are preserved.
 Recovery presses Enter only when the busy check permits it, with at most one retry after a fresh matching read.
 The [steering-inbox regression](../tests/fm-task-inbox.test.sh) covers clipping, ownership and draft preservation.
+
+## Context re-emission
+
+After a context reset, `fm-session-start.sh --reemit` keeps lock ownership, queued notifications and their acknowledgement instruction, away posture, and network results inline.
+Bulky context and fleet sections become pointers to read only when needed; the first full session start stays complete.
