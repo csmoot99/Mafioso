@@ -119,7 +119,7 @@ Setting references below own configuration schemas, defaults, and inheritance ra
 ### Generated runtime ownership
 
 Consult the producing contract before changing generated records under `state/`.
-Never hand-edit generated authority, trust bindings, locks, watcher coordination, or supervision records; use their owning helpers, with only the disposable-cache exceptions below.
+Never hand-edit generated authority, trust bindings, locks, watcher coordination, or supervision records; use their owning helpers and the contracts below.
 This is a location and authority reference; script headers and help remain the owners of exact fields, formats, and mutation mechanics.
 
 | Runtime records under `state/` | Producer or contract to consult |
@@ -146,7 +146,7 @@ This is a location and authority reference; script headers and help remain the o
 | `startup-growth.check.sh`, `.startup-growth-check` | [Daily startup growth check](#daily-startup-growth-check) and `bin/fm-startup-growth-check.sh`; deleting the record silently re-baselines growth and repeats a standing finding once. |
 | `heavy-jobs.jsonl`, `heavy-logs/`, `heavy-remote/` | Root-home [Heavy commands and concurrency](#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote); `bin/fm-heavy.sh` alone writes the job ledger, `bin/fm-heavy-summary.sh` reads it, `bin/fm-test-failure.sh` reads bounded test output, and `bin/fm-heavy-remote.sh` owns results, receipts, and unknown-job records. |
 | `pending-replies/` | Parent-owned correlation, delivery/reply, recovery, and escalation; `bin/fm-pending-reply-lib.sh`. |
-| `procevent/`, `procevent-inbox/`, `when/` | [Process-to-event sources](#process-to-event-sources-stateprocevent), `bin/fm-procevent.sh`, and `bin/fm-procevent-when.sh` own registered sources, captured results, acknowledgements, watch specs, trust, and single-fire markers; a source record alone requires supervision, and source output stays in the inbox rather than event lines. |
+| `procevent/`, `procevent-inbox/`, `when/` | [Process-to-event sources](#process-to-event-sources-stateprocevent) owns captured results and acknowledgements; only `bin/fm-procevent.sh` writes source records, and only `bin/fm-procevent-when.sh` writes watch specs, trust, and single-fire markers; a source record alone requires supervision, and source output stays in the inbox rather than event lines. |
 | `decision-bindings/`, `reconcile-requests/` | Only `bin/fm-captain-hold.sh` writes captured-answer bindings and open reconcile obligations; [captain-call lifecycle](captain-hold-lifecycle.md) owns settlement and source retirement. |
 | `bearings-rebuild/` | Only `bin/fm-bearings-rebuild.sh` writes the private queue, locks, and logs. |
 | `inbox/` | `bin/fm-inbox.sh` owns captain notes, reservations, announcements, replies, and acknowledgement; see [Spoken interface and captain inbox](#spoken-interface-and-captain-inbox-configvoice--configinbox-). |
@@ -165,7 +165,7 @@ This is a location and authority reference; script headers and help remain the o
 Only `.<id>.open-decisions-cursor`, `.<id>.home-appends` with its lock, and `.watch-triage.log` are explicitly disposable here.
 Deleting the decision cursor forces one full status re-fold; deleting home-append accounting can make this home's bookkeeping growth wake it again, but never changes presentation: signal annotations and unread-status output still show the lines.
 The triage log is debug-only and never an authority source.
-These cache exceptions do not authorize deleting any other generated record.
+Only the named disposable caches may be deleted at the reader's own choice; removals prescribed by a producing script or skill, such as handled Relay `x-inbox/` payloads in `fmx-respond`, follow that contract.
 
 ### Format and lifecycle references
 
