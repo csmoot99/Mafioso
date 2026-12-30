@@ -84,7 +84,7 @@ The isolated rendered-tail busy fallbacks that remain are harness-scoped, so one
 The submit acknowledgement and away-mode supervisor-pane busy guard below still consult rendered output, but only to decide whether input can be delivered, never to decide recorded task state.
 The supervisor guard selects only the detected primary harness's signature rather than a global union of vendor patterns.
 
-Before typing, the adapter requires exact target membership (`bin/backends/tmux.sh`), so a missing window is reported as `send-failed` rather than resolved to another one.
+Text submission delegates target resolution to tmux (`bin/backends/tmux.sh`).
 `bin/fm-tmux-lib.sh` owns exact type-and-submit mechanics.
 It types a message once and retries Enter only until the composer clears.
 Only a proven empty composer is a positive delivery acknowledgement.
