@@ -407,7 +407,7 @@ The skill owns the guarded fleet update and restart procedure; it never touches 
 ## 13. Agent-only reference skills
 
 Skill descriptions are the always-loaded trigger index; load each agent-only skill only at its stated trigger.
-Load `agent-skill-trigger-index` only when auditing or maintaining the complete trigger index.
+For audits or maintenance of the complete trigger index, consult [the trigger catalogue](docs/architecture.md#agent-only-skill-trigger-catalogue).
 
 ## 14. Relay
 

@@ -71,37 +71,101 @@ Other transient consumers retain their existing shell-relative behavior.
 
 This section is the single owner of the top-level operational-home layout.
 Producer script headers and their help own exact child-file fields and mutation contracts.
-The tracked code root contains shared instructions, skills, documentation, workflows, and `bin/`.
-Each effective `FM_HOME` contains private operational directories.
+The ownership tables below distinguish shared code from each effective home's private records.
 
-`data/` holds durable private fleet records:
+`data/` holds durable private fleet records, including the records in the table below and explicitly installed content-addressed extension packages under `data/extensions/packages/`.
+`state/` holds generated runtime records, including the ownership table below and these additional namespaces:
 
-- Project and secondmate registries.
-- Captain preferences and optional shared captain preferences.
-- Learnings, backlog, briefs, scout reports, the per-attempt worker ledger, and the optional per-task no-mistakes pipeline-spend ledger.
-- The per-project test-failure ledgers under `data/test-failures/` in the root home ([`bin/fm-test-failure.sh`](../bin/fm-test-failure.sh)).
-- Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
-
-`state/` holds runtime records:
-
-- Task metadata, append-only status events, and endpoint signals.
-- Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
 - Enabled extension working namespaces under `state/extensions/`.
 - Opt-in integration preparation under `state/integration-queue/` ([`bin/fm-integration-queue.sh`](../bin/fm-integration-queue.sh) owns its records and commands).
-- Bounded per-job test output under `state/heavy-logs/` in the root home ([`bin/fm-heavy.sh`](../bin/fm-heavy.sh)).
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
 - One-shot Bearings reconcile requests under `state/reconcile-notify/`.
-- The Bearings rebuild queue and logs under `state/bearings-rebuild/` ([`bin/fm-bearings-rebuild.sh`](../bin/fm-bearings-rebuild.sh)).
 - Private secondmate config-reread generations with their retry and quarantine state.
-- Per-task steering-inbox records under `state/<id>.inbox/` (`bin/fm-task-inbox-lib.sh`).
-- Parent-owned secondmate pending-reply records under `state/pending-replies/` (`bin/fm-pending-reply-lib.sh`).
 
-`config/` holds local gitignored operating choices, including explicit extension bindings under `config/extensions.d/`.
+`config/` holds operating choices, including explicit extension bindings under `config/extensions.d/`.
 
 `projects/` holds local project clones.
 Firstmate reads these clones, but changes them only through the narrow guarded and concrete captain-approved exceptions in `AGENTS.md`.
 Untracked files and directories whose names begin with `scratchpad` are also gitignored, so temporary scratch does not make porcelain-based secondmate sync guards treat a home as dirty.
+
+### Shared code and private records
+
+`AGENTS.md` is the supervisor contract; `CLAUDE.md` is its real `@AGENTS.md` import pointer.
+`CONTRIBUTING.md` owns contributor workflow, `README.md` the public overview, and `.github/workflows/` shared CI and PR enforcement.
+`.tasks.toml` is the tracked default backlog configuration.
+Internal runtime skills live in `.agents/skills/` with `metadata.internal: true`; `.claude/skills` points there for compatibility.
+Public installer-facing `skills/` are not loaded by Firstmate.
+Claude mods live in `.claude/mods/`; [Calm](calm.md) owns their activation boundary.
+Read each `bin/` script's header before first use.
+
+`.env`, `data/`, `state/`, `config/`, `projects/`, and `.no-mistakes/` are private and gitignored; `.no-mistakes/` holds local validation state and evidence.
+Each secondmate has its own operational home; the [secondmate provisioning contract](../.agents/skills/secondmate-provisioning/SKILL.md) owns inherited material and primary-authoritative copies.
+Setting references below own configuration schemas, defaults, and inheritance rather than a second configuration tree here.
+
+| Durable record under `data/` | Owner and lifecycle |
+| --- | --- |
+| `backlog.md` | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend) owns the queue, dependencies, and history. |
+| `captain.md`, `captain-shared.md`, `learnings.md` | [Captain Preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd) and [Operational learnings](#operational-learnings-datalearningsmd) own curation and authority. |
+| `projects.md` | Private navigation registry with standing delivery posture and optional branch prefix; `bin/fm-project-mode.sh` owns parsing. |
+| `secondmates.md` | [Secondmate routes](#secondmate-routes-datasecondmatesmd) and the seed helpers own local and remote routing. |
+| `<id>/brief.md`, `<id>/report.md` | Task instructions or a secondmate charter, and worker-written scout deliverables; reports survive task cleanup. |
+| `<id>/parts` | `bin/fm-bearings-snapshot.sh` owns feature-part progress format; Firstmate writes parts and `bin/fm-merge-outcome-lib.sh` appends merged PRs. |
+| `<id>/consigliere.json`, `<id>/consigliere-gates-<round>.md` | [Consigliere review](#consigliere-review-configconsigliere) routes the supervisor's stage receipt and evidence to `bin/fm-consigliere-lib.sh`. |
+| `pipeline-spend.jsonl` | [No-mistakes pipeline spend](#no-mistakes-pipeline-spend-configpipeline-spend) routes the opt-in ledger to `bin/fm-pipeline-spend.sh`. |
+| `attempts.jsonl` | Private mode-0600 attempt usage and lifecycle ledger, recorded at cleanup and profile-changing relaunch; `bin/fm-attempt-record.py` owns its schema. |
+| `test-failures/` | Root-home per-project failure classifications; `bin/fm-test-failure.sh` owns the schema. |
+
+### Generated runtime ownership
+
+Consult the producing contract before changing generated records under `state/`.
+Never hand-edit generated authority, trust bindings, locks, watcher coordination, or supervision records; use their owning helpers and the contracts below.
+This is a location and authority reference; script headers and help remain the owners of exact fields, formats, and mutation mechanics.
+
+| Runtime records under `state/` | Producer or contract to consult |
+| --- | --- |
+| `<id>.status`, `<id>.meta` | `bin/fm-classify-lib.sh` owns append-only event syntax, `bin/fm-crew-state.sh` current-state reconciliation, and each metadata producer its fields; see [Task metadata](#task-metadata) and [Trace context propagation](#trace-context-propagation-configtrace-context--fm_trace_context). |
+| `<id>.turn-ended`, `<id>.progress`, `<id>.busy-state`, `<id>.busy-gen` | Turn-end hooks and sole busy-record writer `bin/fm-busy-event.sh`; progress bounds busy age and never means a completed turn; `bin/fm-busy-lib.sh` owns classification and generation binding, rejecting late events after re-arming; retirement and cleanup remove busy records. |
+| `<id>.grok-turnend-token`, `<id>.kimi-turnend-token`, `<id>.gemini-settings.json`, `<id>.qwen-settings.json`, `<id>.kg-ingest.log`, `<id>.devin-config.json`, `<id>.muse-session`, `<id>.cursor-session` | Firstmate-owned launch hooks, settings, dependency-ingest output, and busy-source bindings; `bin/fm-spawn.sh`, the [harness references](../.agents/skills/harness-adapters/SKILL.md), and `bin/fm-teardown.sh` own creation and removal. |
+| `<id>.context-handoff` | Only `bin/fm-context-handoff.sh` writes the incarnation-bound pending, missed, or skipped handoff record; spawn/relaunch clear it and cleanup removes it. |
+| `<id>.git-hooks/` | `bin/fm-spawn.sh` and `bin/fm-git-strip-ai-trailers.sh`; see [Commit attribution](#commit-attribution). |
+| `<id>.reconcile-nudged` | `bin/fm-secondmate-reconcile.sh` owns the per-home cooldown. |
+| `<id>.backlog-close` | `bin/fm-backlog-transition-lib.sh` owns interrupted-cleanup replay and removal after the transition lands. |
+| `<id>.inbox/` | `bin/fm-task-inbox-lib.sh` owns sequenced steering, acknowledgement by moving into `handled/`, re-ringing ordinary instructions, and fire-and-forget exclusions. |
+| `<id>.herdr-presentation` | Quarantinable attempt and restart journal for [Presentation spaces](herdr-backend.md#presentation-spaces); never task or endpoint authority. |
+| `<id>.check.sh`, `<id>.check-trust` | `bin/fm-check-register.sh` and `bin/fm-watch.sh` own authenticated custom checks and private snapshot trust; the watcher dispatches validated PR data and the byte-identified Relay shim through trusted scripts, runs custom checks from hash-validated snapshots, and rejects every other state check without execution. |
+| `<id>.pr-poll`, `<id>.pr-poll-registration`, `<id>.pr-poll-retirement`, `<id>.pr-poll-merge-notified` | `bin/fm-pr-lib.sh` owns identity, provenance, and crash-recovery receipts; `bin/fm-merge-outcome-lib.sh` owns locked publication and deduplication. |
+| `<id>.merge-authority` | `bin/fm-merge-authority-lib.sh` owns PR-bound authority persisted after an accepted forge merge request and consumed by the merged poll. |
+| `branch-outcomes.jsonl`, `.branch-outcomes-cursor`, `.branch-outcomes-processed`, `.<task>.branch-outcome-index`, `.branch-outcome-index-ready`, `.branch-outcomes-tail.jsonl` | `bin/fm-branch-outcome.sh` owns outcomes, cursors, processed markers, and bounded caches. |
+| `branch-session/`, `.branch-session`, `.branch-mirror-cursor` | Extension-owned [Pi supervision branch](pi-supervision-branch.md) conversations and mirror pointers. |
+| `.branch-eligible-rows`, `.branch-eligible-owner`, `.main-eligible-rows`, `.main-presented-rows`, `.main-presented-session` | [Watcher continuity](watcher-continuity.md) owns actor claims and acknowledgement. |
+| `.supervision-host*`, `.lease-<task>` | `bin/fm-supervision-host.sh` owns the supervision-host contract; `bin/fm-lease-lib.sh` owns per-task actor authority and `bin/fm-lease.sh` exposes its claim/release/sweep operations; never touch these records by hand. |
+| `x-watch.check.sh`, `x-inbox/`, `x-context/`, `x-outbox/`, `public-followup/`, `x-poll.error`, `x-poll.claim-error` | [Relay](#relay-env) and [Promised public replies](#promised-public-replies-statepublic-followup) own activation, retained reply context, previews, deduplication, and terminal reply receipts. |
+| `tool-updates.check.sh`, `.tool-updates` | [Watched tool updates](#watched-tool-updates-configwatched-toolsjson) and `bin/fm-tool-update-check.sh` own the trusted poll and pending-update deduplication. |
+| `mail.check.sh`, `.mail-check`, `.mail-seen`, `.mail-woken`, `.mail-retry`, `.mail-retry-pos`, `.mail-turn`, `.mail-seen.lock` | [Mail plane](#mail-plane-env), `bin/fm-mail-check.sh`, and sole cursor writer `bin/fm-mail.sh`. |
+| `startup-growth.check.sh`, `.startup-growth-check` | [Daily startup growth check](#daily-startup-growth-check) and `bin/fm-startup-growth-check.sh`; deleting the record silently re-baselines growth and repeats a standing finding once. |
+| `heavy-jobs.jsonl`, `heavy-logs/`, `heavy-remote/` | Root-home [Heavy commands and concurrency](#heavy-commands-and-concurrency-confighost-test-slots-configheavy-commands-configheavy-remote); `bin/fm-heavy.sh` alone writes the job ledger, `bin/fm-heavy-summary.sh` reads it, `bin/fm-test-failure.sh` reads bounded test output, and `bin/fm-heavy-remote.sh` owns results, receipts, and unknown-job records. |
+| `pending-replies/` | Parent-owned correlation, delivery/reply, recovery, and escalation; `bin/fm-pending-reply-lib.sh`. |
+| `procevent/`, `procevent-inbox/`, `when/` | [Process-to-event sources](#process-to-event-sources-stateprocevent) owns captured results and acknowledgements; only `bin/fm-procevent.sh` writes source records, and only `bin/fm-procevent-when.sh` writes watch specs, trust, and single-fire markers; a source record alone requires supervision, and source output stays in the inbox rather than event lines. |
+| `decision-bindings/`, `reconcile-requests/` | Only `bin/fm-captain-hold.sh` writes captured-answer bindings and open reconcile obligations; [captain-call lifecycle](captain-hold-lifecycle.md) owns settlement and source retirement. |
+| `bearings-rebuild/` | Only `bin/fm-bearings-rebuild.sh` writes the private queue, locks, and logs. |
+| `inbox/` | `bin/fm-inbox.sh` owns captain notes, reservations, announcements, replies, and acknowledgement; see [Spoken interface and captain inbox](#spoken-interface-and-captain-inbox-configvoice--configinbox-). |
+| `.startup-network.*` | `bin/fm-startup-network.sh` owns deferred-stage status, reports, timings, print claims, and lock. |
+| `.wake-queue`, `.watcher-down`, `.watch.lock`, `.wake-queue.lock` | Watcher queue, generation-bound downtime recovery, singleton, and serialization; [Watcher continuity](watcher-continuity.md) owns acknowledgement safety; never touch `.watcher-down` by hand. |
+| `.<id>.open-decisions-cursor`, `.<id>.home-appends`, `.<id>.home-appends.lock`, `.status-presentation-cursor`, `.status-presentation-lock` | Only `bin/fm-classify-lib.sh` writes incremental decision folding, home-append accounting, and presentation offsets/locks; task cleanup retires the task's records. |
+| `.afk-contract`, `.afk-contract.lock`, `afk-contracts/`, `.afk` | `bin/fm-afk-contract.sh` owns away/quiet records, locking, and archives; `fm_afk_mode()` in `bin/fm-wake-lib.sh` owns the legacy daemon flag's interpretation. |
+| `.lock-session` | Only `bin/fm-lock.sh` writes the trusted Claude session-lock sidecar; never touch by hand. |
+| `.claude-autoarm.lock`, `.claude-autoarm-epoch`, `.claude-autoarm-failure-notified`, `.claude-autoarm-failure-alarmed`, `.turnend-claude-blocks`, `.turnend-claude-blocks.lock` | Claude Stop auto-arm single-flight, epoch, failure episodes, alarm, and guard budget; never touch by hand. |
+| `.cursor-park-owner`, `.cursor-park-owner.lock`, `.turnend-cursor-blocks` | Cursor stop-hook ownership, publication/commit lock, and repair budget; never touch by hand. |
+| `.hash-*`, `.count-*`, `.stale-*`, `.stale-since-*`, `.churn-since-*`, `.paused-*`, `.wedge-escalations-*`, `.dead-reported-*`, `.writing-*`, `.validating-*`, `.guard-deferrals-*`, `.waiting-*`, `.seen-*`, `.hb-surfaced-*`, `.last-*`, `.heartbeat-streak`, `.secondmate-liveness-tick`, `.secondmate-liveness-*.lock*` | Watcher coordination internals; never touch by hand. |
+| `.secondmate-relaunch-<id>`, `.secondmate-relaunch-bound-<id>` | `bin/fm-secondmate-liveness-lib.sh` owns relaunch history and parked-bound records; never touch by hand. |
+| `.watch-triage.log`, `.last-watcher-beat` | Size-capped absorbed-wake debug log and poll liveness beacon; guard scripts read the beacon. |
+| `.subsuper-*`, `.supervise-daemon.*` | Sub-supervisor internals; never touch by hand. |
+
+Only `.<id>.open-decisions-cursor`, `.<id>.home-appends` with its lock, and `.watch-triage.log` are explicitly disposable here.
+Deleting the decision cursor forces one full status re-fold; deleting home-append accounting can make this home's bookkeeping growth wake it again, but never changes presentation: signal annotations and unread-status output still show the lines.
+The triage log is debug-only and never an authority source.
+Only the named disposable caches may be deleted at the reader's own choice; removals prescribed by a producing script or skill, such as handled Relay `x-inbox/` payloads in `fmx-respond`, follow that contract.
 
 ### Format and lifecycle references
 
@@ -113,7 +177,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 
 - The [`bin/fm-fleet-snapshot.sh` header](../bin/fm-fleet-snapshot.sh) owns the snapshot's event-time and age fields, including secondmate parent-event projections.
 
-- Wake, watcher, away-mode, and Relay-specific state mechanics remain with their named scripts and reference sections rather than being duplicated into one exhaustive state tree here.
+- The runtime table gives locations and owners; wake, watcher, away-mode, and Relay mechanics remain with their named scripts and reference sections.
 
 ### Session-start references
 
@@ -399,6 +463,7 @@ Compatible means the installed build passes the shared version and feature probe
 Bootstrap requires compatible `tasks-axi` on every profile; see "Toolchain" below for missing-tool reporting and silent default-backend behavior.
 
 Set the local, gitignored `config/backlog-backend` file to `manual` to force manual backlog editing and suppress the verbose `BOOTSTRAP_INFO: tasks-axi available` fact, not missing-tool reporting.
+The file is inherited by secondmate homes under the primary-authoritative configuration contract, so a primary's `manual` setting also selects manual handling there.
 A `manual` home owns its backlog file outright: the lifecycle transitions above are skipped there, dispatch and completion never fail over the file's contents, and a completed teardown prints the hand edit that is owed instead.
 
 Absent or `tasks-axi` selects the tasks-axi path.
@@ -624,6 +689,7 @@ This never touches a secondmate home's own pool, a slot leased by another task, 
 ## No-mistakes pipeline spend (config/pipeline-spend)
 
 The optional local, gitignored `config/pipeline-spend` presence flag opts this home into recording per-task no-mistakes pipeline spend in `data/pipeline-spend.jsonl` during teardown.
+The flag is home-local and not inherited by secondmate homes.
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
@@ -777,6 +843,7 @@ Portable shard evidence and coverage rules are in [fm-test-portable-shards.md](f
 ## Captain Preferences (data/captain.md / data/captain-shared.md)
 
 Domain-local preferences for one captain's fleet live locally in each home's `data/captain.md`; it is gitignored and printed in the session-start context digest after `data/projects.md` and optional `data/secondmates.md`.
+This file remains canonical even when harness memory mirrors it.
 Before changing it, inspect the current file and curate the matching bullet in place under the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) tiering and archive contract; add a new bullet only for a genuinely new durable preference.
 
 Shared captain preferences that apply across secondmate domains live only in the primary home's optional `data/captain-shared.md`.
@@ -785,6 +852,7 @@ Shared captain preferences that apply across secondmate domains live only in the
 ## Operational learnings (data/learnings.md)
 
 Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
+Keep learnings dated and evidence-backed.
 The file is created lazily on first learning and follows the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) aging-tier and cold-archive contract: inspect the current file first and curate it instead of appending forever.
 
 There is no shared learnings file by captain decision.
@@ -1146,6 +1214,7 @@ The address selects the existing shared server; it does not authorize starting o
 
 The optional local, gitignored `config/brief-include.md` adds standing worker instructions to every ship and scout brief.
 This keeps private brief content out of tracked files.
+Keep its text out of `## Firstmate spec`.
 When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section (in the qwen shape, just above its closing `# Start`, except in its combine variant, which has none), `# Home brief additions`, which defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
 
 An absent or blank file changes nothing, while a present path that is not a readable regular file, or text carrying its own `Delivery contract: mode=` line, stops the scaffold before anything is written.
@@ -1305,7 +1374,7 @@ Short jobs never go to the SSH destination, and macOS has no short lane because 
 Each short job has its own 6 GB memory cap, so count the short slots together with the full ones when sizing memory.
 
 The optional presence flag `config/heavy-commands` makes `bin/fm-brief.sh` add a "Heavy commands" rule to ship and scout briefs that points workers at the wrapper.
-The flag is machine-wide like the slot and the log: it is read from the root home, so it covers workers spawned by every local secondmate, and a copy in a secondmate home has no effect.
+The flag is machine-wide like the slot and the log: it is read from the root home and not inherited, so it covers workers spawned by every local secondmate, and a copy in a secondmate home has no effect.
 A drive call holds the slot only while it runs a local test step, build or e2e, and the pipeline agent never takes the slot again inside that hold.
 
 `config/heavy-remote` in the root home is the opt-in for the SSH destination, and without it `fm-heavy.sh --remote` refuses and every job runs locally as before.
@@ -2542,7 +2611,7 @@ Some built-in sources carry the captain's answer to a captain-held task, and wha
 
 **Rebuild a board after answers**
 
-An optional `config/bearings-rebuild` Bash script declares how this home rebuilds its board from fresh inputs.
+An optional `config/bearings-rebuild` Bash script declares how this home rebuilds its board from fresh inputs; it is home-local, gitignored, and not inherited by secondmates.
 For a home with a private board builder, its contents can be `exec bash "$FM_HOME/data/decision-board/build.sh"`.
 The file is trusted home configuration, not text from a board answer, and runs from `FM_HOME` with `FM_HOME` exported.
 After a successful `bin/fm-captain-hold.sh answer` records and closes or releases a call, `bin/fm-bearings-rebuild.sh` requests the rebuild; keyed `answers` from Lavish or other channels reach the same owner.
