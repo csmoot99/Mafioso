@@ -21,7 +21,8 @@ Its threat model is agent mistakes, the same as the watcher-arm seatbelt: an acc
 
 ## Scope: plain firstmate checkouts only
 
-The guard fires only in a plain firstmate checkout where git-dir equals git-common-dir.
+A marked task worker is exempt in every mode; [`FM_TASK_ID`](configuration.md#environment-variables) identifies that scope.
+Otherwise, the guard fires only in a plain firstmate checkout where git-dir equals git-common-dir.
 It is a silent no-op (exit 0, no output) everywhere else, so it never interferes with a crewmate or scout that legitimately works inside its own project or firstmate task worktree.
 
 `bin/fm-cd-pretool-check.sh` owns its checkout detection; the turn-end guard's marker-aware scope is a separate contract (`docs/turnend-guard.md`).

@@ -60,7 +60,7 @@ fm_backend_tmux_send_key() {  # <target> <key>
 
 # fm_backend_tmux_send_text_submit: type <text> into <target> once, then
 # submit with Enter, retried (Enter only, never retyped) until the composer
-# clears. Require exact membership before typing, as for send_key, then use
+# clears. Require exact membership before typing, then use
 # fm_tmux_submit_core (bin/fm-tmux-lib.sh) for verification and echoed verdicts.
 fm_backend_tmux_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <settle>
   fm_backend_tmux_target_exists "$1" || { printf 'send-failed'; return 0; }
