@@ -177,7 +177,7 @@ These cache exceptions do not authorize deleting any other generated record.
 
 - The [`bin/fm-fleet-snapshot.sh` header](../bin/fm-fleet-snapshot.sh) owns the snapshot's event-time and age fields, including secondmate parent-event projections.
 
-- Wake, watcher, away-mode, and Relay-specific state mechanics remain with their named scripts and reference sections rather than being duplicated into one exhaustive state tree here.
+- The runtime table gives locations and owners; wake, watcher, away-mode, and Relay mechanics remain with their named scripts and reference sections.
 
 ### Session-start references
 
@@ -463,6 +463,7 @@ Compatible means the installed build passes the shared version and feature probe
 Bootstrap requires compatible `tasks-axi` on every profile; see "Toolchain" below for missing-tool reporting and silent default-backend behavior.
 
 Set the local, gitignored `config/backlog-backend` file to `manual` to force manual backlog editing and suppress the verbose `BOOTSTRAP_INFO: tasks-axi available` fact, not missing-tool reporting.
+The file is inherited by secondmate homes under the primary-authoritative configuration contract, so a primary's `manual` setting also selects manual handling there.
 A `manual` home owns its backlog file outright: the lifecycle transitions above are skipped there, dispatch and completion never fail over the file's contents, and a completed teardown prints the hand edit that is owed instead.
 
 Absent or `tasks-axi` selects the tasks-axi path.
@@ -688,6 +689,7 @@ This never touches a secondmate home's own pool, a slot leased by another task, 
 ## No-mistakes pipeline spend (config/pipeline-spend)
 
 The optional local, gitignored `config/pipeline-spend` presence flag opts this home into recording per-task no-mistakes pipeline spend in `data/pipeline-spend.jsonl` during teardown.
+The flag is home-local and not inherited by secondmate homes.
 When the flag is absent, teardown skips recording and the recorder exits before reading task metadata, no-mistakes state, or the spend ledger.
 An existing ledger is left untouched while recording is disabled.
 
@@ -1371,7 +1373,7 @@ Short jobs never go to the SSH destination, and macOS has no short lane because 
 Each short job has its own 6 GB memory cap, so count the short slots together with the full ones when sizing memory.
 
 The optional presence flag `config/heavy-commands` makes `bin/fm-brief.sh` add a "Heavy commands" rule to ship and scout briefs that points workers at the wrapper.
-The flag is machine-wide like the slot and the log: it is read from the root home, so it covers workers spawned by every local secondmate, and a copy in a secondmate home has no effect.
+The flag is machine-wide like the slot and the log: it is read from the root home and not inherited, so it covers workers spawned by every local secondmate, and a copy in a secondmate home has no effect.
 A drive call holds the slot only while it runs a local test step, build or e2e, and the pipeline agent never takes the slot again inside that hold.
 
 `config/heavy-remote` in the root home is the opt-in for the SSH destination, and without it `fm-heavy.sh --remote` refuses and every job runs locally as before.
