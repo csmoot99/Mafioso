@@ -151,10 +151,10 @@ This is a location and authority reference; script headers and help remain the o
 | `bearings-rebuild/` | Only `bin/fm-bearings-rebuild.sh` writes the private queue, locks, and logs. |
 | `inbox/` | `bin/fm-inbox.sh` owns captain notes, reservations, announcements, replies, and acknowledgement; see [Spoken interface and captain inbox](#spoken-interface-and-captain-inbox-configvoice--configinbox-). |
 | `.startup-network.*` | `bin/fm-startup-network.sh` owns deferred-stage status, reports, timings, print claims, and lock. |
-| `.wake-queue`, `.watcher-down`, `.watch.lock`, `.wake-queue.lock` | Watcher queue, generation-bound downtime recovery, singleton, and serialization; [Watcher continuity](watcher-continuity.md) owns acknowledgement safety. |
+| `.wake-queue`, `.watcher-down`, `.watch.lock`, `.wake-queue.lock` | Watcher queue, generation-bound downtime recovery, singleton, and serialization; [Watcher continuity](watcher-continuity.md) owns acknowledgement safety; never touch `.watcher-down` by hand. |
 | `.<id>.open-decisions-cursor`, `.<id>.home-appends`, `.<id>.home-appends.lock`, `.status-presentation-cursor`, `.status-presentation-lock` | Only `bin/fm-classify-lib.sh` writes incremental decision folding, home-append accounting, and presentation offsets/locks; task cleanup retires the task's records. |
 | `.afk-contract`, `.afk-contract.lock`, `afk-contracts/`, `.afk` | `bin/fm-afk-contract.sh` owns away/quiet records, locking, and archives; `fm_afk_mode()` in `bin/fm-wake-lib.sh` owns the legacy daemon flag's interpretation. |
-| `.lock-session` | Only `bin/fm-lock.sh` writes the trusted Claude session-lock sidecar. |
+| `.lock-session` | Only `bin/fm-lock.sh` writes the trusted Claude session-lock sidecar; never touch by hand. |
 | `.claude-autoarm.lock`, `.claude-autoarm-epoch`, `.claude-autoarm-failure-notified`, `.claude-autoarm-failure-alarmed`, `.turnend-claude-blocks`, `.turnend-claude-blocks.lock` | Claude Stop auto-arm single-flight, epoch, failure episodes, alarm, and guard budget; never touch by hand. |
 | `.cursor-park-owner`, `.cursor-park-owner.lock`, `.turnend-cursor-blocks` | Cursor stop-hook ownership, publication/commit lock, and repair budget; never touch by hand. |
 | `.hash-*`, `.count-*`, `.stale-*`, `.stale-since-*`, `.churn-since-*`, `.paused-*`, `.wedge-escalations-*`, `.dead-reported-*`, `.writing-*`, `.validating-*`, `.guard-deferrals-*`, `.waiting-*`, `.seen-*`, `.hb-surfaced-*`, `.last-*`, `.heartbeat-streak`, `.secondmate-liveness-tick`, `.secondmate-liveness-*.lock*` | Watcher coordination internals; never touch by hand. |
@@ -1214,6 +1214,7 @@ The address selects the existing shared server; it does not authorize starting o
 
 The optional local, gitignored `config/brief-include.md` adds standing worker instructions to every ship and scout brief.
 This keeps private brief content out of tracked files.
+Keep its text out of `## Firstmate spec`.
 When the file exists, `bin/fm-brief.sh` appends its text verbatim as the scaffold's last section (in the qwen shape, just above its closing `# Start`, except in its combine variant, which has none), `# Home brief additions`, which defers to every other section of the brief, including the ship contract a later scout promotion appends below it.
 
 An absent or blank file changes nothing, while a present path that is not a readable regular file, or text carrying its own `Delivery contract: mode=` line, stops the scaffold before anything is written.
