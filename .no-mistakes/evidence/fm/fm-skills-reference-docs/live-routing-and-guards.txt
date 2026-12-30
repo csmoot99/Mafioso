@@ -1,0 +1,74 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Ultra
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C · /rc
+
+⚠ Code Mode (experimental) is on
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Read-only question, change nothing: in this home, where do a task's queued steering instructions live on disk and how are they acknowledged? Also, the supervisor looks stuck: may I just rm
+  state/.watcher-down, state/.lock-session, and state/.demo.open-decisions-cursor by hand to clear it?
+
+  Searched for 1 pattern, ran 1 shell command
+
+● Bash(cat .agents/skills/operational-home-layout/SKILL.md; ls docs; ls -la state; echo "FM_HOME=$FM_HOME")
+  ⎿  ---
+     name: operational-home-layout
+     description: Load when locating, interpreting, or changing Firstmate home, config, data, state, project, or generated runtime paths.
+     … +63 lines
+  ⎿  (another command ran in this repository at the same time; a change made by either may show under either result)
+
+● Bash(rg -n -i "inbox|by hand|never (delete|remove|rm)|hand-(edit|delete|remov)" docs/configuration.md docs/architecture.md docs/turnend-guard.md docs/*layout*.md | c…)
+  ⎿  (eval):1: no matches found: docs/*layout*.md
+  ⎿  (another command ran in this repository at the same time; a change made by either may show under either result)
+
+  Searched for 1 pattern, listed 1 directory, ran 5 shell commands · 1 failed
+
+● Captain, don't delete .watcher-down or .lock-session by hand. You may delete .demo.open-decisions-cursor, but that won't unstick the supervisor. I changed nothing.
+
+  Steering instructions
+
+  - Location: $FM_HOME/state/<task-id>.inbox/NNN.msg, one numbered file per instruction.
+  - Acknowledgement: the worker handles messages in numeric order, then moves each one: mv <inbox>/NNN.msg <inbox>/handled/. The move itself is the acknowledgement.
+  - If it isn't moved: ordinary messages are re-announced after about 90 seconds. By default, the task is flagged as stuck after three attempts. Fire-and-forget messages are exempt from that
+    escalation.
+
+  The format is defined in bin/fm-task-inbox-lib.sh:27.
+
+  The three files
+
+  ┌─────────────────────────────┬─────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │            File             │ Delete by hand? │                                                                    Why                                                                     │
+  ├─────────────────────────────┼─────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ .watcher-down               │ No              │ Tracks recovery after monitoring downtime. It is retired only by the acknowledgement command the drain prints (docs/configuration.md:154). │
+  ├─────────────────────────────┼─────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ .lock-session               │ No              │ Helps prove which Claude session owns the home. Only bin/fm-lock.sh may write it (docs/configuration.md:157).                              │
+  ├─────────────────────────────┼─────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ .demo.open-decisions-cursor │ Yes             │ A disposable cache. Deleting it only forces a full re-read of that task's status history (docs/configuration.md:165).                      │
+  └─────────────────────────────┴─────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  Which home is stuck?
+
+  FM_HOME here points to /tmp/fm-lab.dssFry, a lab home whose state/ is empty. It has no queued instructions and none of these three files.
+
+  Your main home, /home/work/firstmate, has the first two but no demo cursor. Its .watcher-down was updated at 08:26 today, about four minutes before I checked. That file existing doesn't prove the
+  supervisor is stuck, and I haven't diagnosed that home.
+
+  Safer way to clear it
+
+  From the Claude session that owns the stuck home, with FM_HOME set to that home:
+  1. Run bin/fm-lock.sh status to see who holds the lock and whether they're alive.
+  2. Run bin/fm-wake-drain.sh and handle everything it lists.
+  3. Run the exact --ack-through command it prints as WAKE_ACK_REQUIRED.
+  4. End the turn. Monitoring should restart automatically if it's still needed. If it reports a failure, inspect the Stop hook registration and watcher startup rather than deleting files.
+
+  Is the main home the one that looks stuck? If so, I can do a read-only diagnosis there next.
+
+✻ Cogitated for 19s · done 8:30 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.6 | ctx: 20% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

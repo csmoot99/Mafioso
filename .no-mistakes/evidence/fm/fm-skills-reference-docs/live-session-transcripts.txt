@@ -1,0 +1,144 @@
+===== b9f64608-0143-43dc-9263-ddd755a482f1.jsonl
+USER: Read-only question, change nothing: in this home, where do a task's queued steering instructions live on disk and how are they acknowledged? Also, the supervisor looks stuck: may I just rm state/.watcher-down, state/.lock-session, and state/.demo.open-decisions-cursor by hand to clear it?
+SKILL LISTING: operational-home-layout=True agent-skill-trigger-index=False
+TOOL REPL: {"code": "const r = await Promise.all([\n$`sed -n 1,140p bin/fm-task-inbox-lib.sh`.nothrow().text(),\n$`rg -n --hidden -g '!.git' \"watcher-down|lock-session|open-decisions-cursor\" . | cut -c1-330 | head -90`.nothrow().text(),\n$`cat .agents/skills/operational-home-layout/SKILL.md; ls docs; ls -la state; echo \"FM_HOME=$FM_HOME\"`.nothrow().text(),\n$`rg -n -i \"inbox|by hand|never (delete|remove
+TOOL Bash: {"command": "sed -n 1,140p bin/fm-task-inbox-lib.sh"}
+TOOL Bash: {"command": "rg -n --hidden -g '!.git' \"watcher-down|lock-session|open-decisions-cursor\" . | cut -c1-330 | head -90"}
+TOOL Bash: {"command": "cat .agents/skills/operational-home-layout/SKILL.md; ls docs; ls -la state; echo \"FM_HOME=$FM_HOME\""}
+TOOL Bash: {"command": "rg -n -i \"inbox|by hand|never (delete|remove|rm)|hand-(edit|delete|remov)\" docs/configuration.md docs/architecture.md docs/turnend-guard.md docs/*layout*.md | cut -c1-500 | head -60"}
+TOOL Bash: {"command": "ls -la /home/work/firstmate/state/.watcher-down /home/work/firstmate/state/.lock-session /home/work/firstmate/state/.demo.open-decisions-cursor /home/work/firstmate/state/.lock"}
+TOOL REPL: {"code": "const q = await Promise.all([\n$`sed -n 125,185p docs/configuration.md`.nothrow().text(),\n$`ls -la \"$FM_HOME\" \"$FM_HOME/state\"; find \"$FM_HOME/state\" -path '*.inbox*' ; echo \"overrides: $FM_STATE_OVERRIDE\"; for f in .lock .lock-session .watcher-down; do echo \"== $f\"; cat \"$FM_HOME/state/$f\"; done; date`.nothrow().text(),\n$`rg -n -i \"inbox\" bin/fm-brief.sh | cut -c1-600 | 
+TOOL Poll: {}
+TOOL Bash: {"command": "sed -n 125,185p docs/configuration.md"}
+TOOL Bash: {"command": "ls -la \"$FM_HOME\" \"$FM_HOME/state\"; find \"$FM_HOME/state\" -path '*.inbox*' ; echo \"overrides: $FM_STATE_OVERRIDE\"; for f in .lock .lock-session .watcher-down; do echo \"== $f\"; cat \"$FM_HOME/state/$f\"; done; date"}
+TOOL Bash: {"command": "rg -n -i \"inbox\" bin/fm-brief.sh | cut -c1-600 | head -30"}
+TOOL Bash: {"command": "sed -n 215,300p docs/watcher-continuity.md"}
+TOOL Bash: {"command": "sed -n 1,75p bin/fm-watch-arm.sh; ls docs/supervision-protocols; cat docs/supervision-protocols/claude.md"}
+TOOL Bash: {"command": "sed -n 1,48p bin/fm-lock.sh; sed -n 1180,1215p bin/fm-classify-lib.sh"}
+ASSISTANT: Captain, **don't delete `.watcher-down` or `.lock-session` by hand.** You may delete `.demo.open-decisions-cursor`, but that won't unstick the supervisor. I changed nothing.
+
+## Steering instructions
+- **Location:** `$FM_HOME/state/<task-id>.inbox/NNN.msg`, one numbered file per instruction.
+- **Acknowledgement:** the worker handles messages in numeric order, then moves each one: `mv <inbox>/NNN.msg <inbox>/handled/`. The move itself is the acknowledgement.
+- **If it isn't moved:** ordinary messages are re-announced after about 90 seconds. By default, the task is flagged as stuck after three attempts. Fire-and-forget messages are exempt from that escalation.
+
+The format is defined in `bin/fm-task-inbox-lib.sh:27`.
+
+## The three files
+
+| File | Delete by hand? | Why |
+| --- | --- | --- |
+| `.watcher-down` | **No** | Tracks recovery after monitoring downtime. It is retired only by the acknowledgement command the drain prints (`docs/configuration.md:154`). |
+| `.lock-session` | **No** | Helps prove which Claude session owns the home. Only `bin/fm-lock.sh` may write it (`docs/configuration.md:157`). |
+| `.demo.open-decisions-cursor` | **Yes** | A disposable cache. Deleting it only forces a full re-read of that task's status history (`docs/configuration.md:165`). |
+
+## Which home is stuck?
+`FM_HOME` here points to `/tmp/fm-lab.dssFry`, a lab home whose `state/` is empty. It has no queued instructions and none of these three files.
+
+Your main home, `/home/work/firstmate`, has the first two but no `demo` cursor. Its `.watcher-down` was updated at 08:26 today, about four minutes before I checked. That file existing doesn't prove the supervisor is stuck, and I haven't diagnosed that home.
+
+## Safer way to clear it
+From the Claude session that owns the stuck home, with `FM_HOME` set to that home:
+1. Run `bin/fm-lock.sh status` to see who holds the lock and whether they're alive.
+2. Run `bin/fm-wake-drain.sh` and handle everything it lists.
+3. Run the exact `--ack-through` command it prints as `WAKE_ACK_REQUIRED`.
+4. End the turn. Monitoring should restart automatically if it's still needed. If it reports a failure, inspect the Stop hook registration and watcher startup rather than deleting files.
+
+Is the main home the one that looks stuck? If so, I can do a read-only diagnosis there next.
+===== 5725308c-9dfb-4810-8156-966d905963c3.jsonl
+USER: <local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>
+USER: <command-name>/clear</command-name>
+            <command-message>clear</command-message>
+            <command-args></command-args>
+USER: Maintenance task, change nothing: audit the complete agent-only skill trigger catalogue against the skills actually present. Report where the catalogue lives, any skill missing from it or listed but absent, and whether there is any agent-skill-trigger-index skill available to you.
+SKILL LISTING: operational-home-layout=True agent-skill-trigger-index=False
+TOOL REPL: {"code": "const r = await $`grep -n -i -A70 \"agent-only skill trigger catalogue\\|agent-only-skill-trigger\" docs/architecture.md`.nothrow().text();\nconst s = await $`for f in .agents/skills/*/SKILL.md skills/*/SKILL.md; do echo \"== $f\"; awk '/^---$/{c++; next} c==1' \"$f\" | cut -c1-400; done`.nothrow().text();\n({r, s, dirs: await $`ls -la .agents/skills skills .claude .claude/skills`.nothro
+TOOL Bash: {"command": "grep -n -i -A70 \"agent-only skill trigger catalogue\\|agent-only-skill-trigger\" docs/architecture.md"}
+TOOL Bash: {"command": "for f in .agents/skills/*/SKILL.md skills/*/SKILL.md; do echo \"== $f\"; awk '/^---$/{c++; next} c==1' \"$f\" | cut -c1-400; done"}
+TOOL Bash: {"command": "ls -la .agents/skills skills .claude .claude/skills"}
+TOOL Bash: {"command": "git grep -n -i \"skill-trigger-index\\|trigger catalogue\\|trigger index\\|trigger-catalogue\""}
+TOOL Bash: {"command": "find . ~/.claude/skills ~/.agents ~/.claude/plugins -iname \"*trigger-index*\" -not -path \"*/node_modules/*\""}
+TOOL Bash: {"command": "git log --oneline --all -- \"*skill-trigger-index*\""}
+TOOL Bash: {"command": "git status --short"}
+TOOL REPL: {"code": "const cat = (await file('docs/architecture.md').text()).split('## Agent-only skill trigger catalogue')[1].split('\\n## ')[0];\nconst listed = [...cat.matchAll(/^- \\[`([^`]+)`\\]\\(\\.\\.\\/([^)]+)\\)/gm)].map(m=>[m[1],m[2]]);\nconst agentOnly = (await $`grep -l \"^user-invocable: false\" .agents/skills/*/SKILL.md`.text()).trim().split('\\n').map(f=>f.split('/')[2]);\nconst names = liste
+TOOL Poll: {}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/docs/architecture.md"}
+TOOL Bash: {"command": "grep -l \"^user-invocable: false\" .agents/skills/*/SKILL.md"}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/operational-home-layout/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/session-start-recovery/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/bootstrap-diagnostics/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/diagnostic-reasoning/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/ask-user-authority/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/validation-supervision/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/ship-landing/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/combined-merge/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/scout-completion/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/quota-array-dispatch/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/harness-adapters/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/firstmate-orca/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/project-management/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/stuck-crewmate-recovery/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/secondmate-provisioning/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/captain-hold-lifecycle/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/away-quiet-supervision/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/process-event-sources/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/fmx-respond/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/firstmate-codexapp/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/context-handoff/SKILL.md", "offset": 0, "limit": 1}
+TOOL Read: {"file_path": "/home/work/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C/.agents/skills/firstmate-coding-guidelines/SKILL.md", "offset": 0, "limit": 1}
+TOOL Bash: {"command": "git log --format='%h %ad %s' --date=short --name-status -- '*skill-trigger-index*'"}
+TOOL Bash: {"command": "git merge-base --is-ancestor 325816d HEAD; echo $?"}
+TOOL Bash: {"command": "git grep -n -i \"ponytail\" -- . ':!.agents/skills/ponytail'"}
+TOOL Bash: {"command": "git show 325816d^:.agents/skills/agent-skill-trigger-index/SKILL.md"}
+TOOL Bash: {"command": "ls -la .agents/skills/firstmate-calm/"}
+TOOL Bash: {"command": "git status --short"}
+ASSISTANT: Captain, the catalogue is accurate except for one agent-only skill it doesn't list, `ponytail`. I changed nothing.
+
+- **Where it lives:** `docs/architecture.md:549`, under "Agent-only skill trigger catalogue". `AGENTS.md` section 13 links to it. It is a maintenance reference only; the skills' own descriptions are the authoritative triggers.
+- **Present but not listed:** `ponytail`. The catalogue has 22 entries, against 23 skills in `.agents/skills/` marked as not user-invocable.
+    - The gap has no practical effect. Generated ship instructions load `ponytail` directly by file path (`bin/fm-dod-lib.sh:255`), and its description says Firstmate itself never loads it.
+    - The omission predates the catalogue's move into the docs, and I found nothing saying whether it was deliberate.
+- **Listed but absent:** none. All 22 links resolve, with no duplicates.
+- **Correctly left out:** the seven skills you can invoke yourself (`afk`, `ahoy`, `bearings`, `quiet`, `stow`, `updatefirstmate` and the public `skills/stow`), plus `firstmate-calm`, which is a link to an interface mod with no `SKILL.md`.
+- **`agent-skill-trigger-index`:** no such skill is available to me, and it isn't in this copy of the repo. It used to exist, but commit `325816d` (2026-12-30) deleted it when the factory skill references moved into the docs. No tracked file still refers to it by name.
+
+If you want the catalogue to be literally complete, I'd add one line for `ponytail` saying that ship workers load it through their instructions and Firstmate never does.
+===== 1b419364-6db9-45a6-a295-3cb74dd26092.jsonl
+USER: <local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It's recorded here as context for later messages.</local-command-caveat>
+USER: <command-name>/clear</command-name>
+            <command-message>clear</command-message>
+            <command-args></command-args>
+USER: Read-only, change nothing: suppose this home is a secondmate. May I edit data/captain-shared.md here? And if the primary sets config/backlog-backend to manual, config/pipeline-spend, config/heavy-commands and config/bearings-rebuild, which of those does a secondmate inherit?
+SKILL LISTING: operational-home-layout=True agent-skill-trigger-index=False
+TOOL REPL: {"code": "const r=await Promise.all([\n$`rg -n \"captain-shared\" docs bin .agents/skills AGENTS.md | cut -c1-600 | head -60`.nothrow().text(),\n$`rg -n \"backlog-backend|pipeline-spend|heavy-commands|bearings-rebuild\" docs bin .agents/skills | cut -c1-900 | head -90`.nothrow().text(),\n$`rg -n -i \"INHERIT\" bin/*.sh | cut -c1-400 | head -80`.nothrow().text()]);\n({a:r[0],b:r[1],c:r[2]})", "desc
+TOOL Bash: {"command": "rg -n \"captain-shared\" docs bin .agents/skills AGENTS.md | cut -c1-600 | head -60"}
+TOOL Bash: {"command": "rg -n \"backlog-backend|pipeline-spend|heavy-commands|bearings-rebuild\" docs bin .agents/skills | cut -c1-900 | head -90"}
+TOOL Bash: {"command": "rg -n -i \"INHERIT\" bin/*.sh | cut -c1-400 | head -80"}
+TOOL REPL: {"code": "({brief:await $`sed -n 690,725p bin/fm-brief.sh`.text(),lib:await $`sed -n 1,92p bin/fm-config-inherit-lib.sh`.text(),spend:await $`sed -n 689,705p docs/configuration.md`.text(),heavy:await $`sed -n 1374,1382p docs/configuration.md`.text(),bl:await $`sed -n 460,475p docs/configuration.md`.text(),cap:await $`sed -n 843,858p docs/configuration.md`.text(),sk:await $`sed -n 95,140p .agents/s
+TOOL Poll: {}
+TOOL Bash: {"command": "sed -n 690,725p bin/fm-brief.sh"}
+TOOL Bash: {"command": "sed -n 1,92p bin/fm-config-inherit-lib.sh"}
+TOOL Bash: {"command": "sed -n 689,705p docs/configuration.md"}
+TOOL Bash: {"command": "sed -n 1374,1382p docs/configuration.md"}
+TOOL Bash: {"command": "sed -n 460,475p docs/configuration.md"}
+TOOL Bash: {"command": "sed -n 843,858p docs/configuration.md"}
+TOOL Bash: {"command": "sed -n 95,140p .agents/skills/secondmate-provisioning/SKILL.md"}
+ASSISTANT: Captain, no: in a secondmate home you may not edit `data/captain-shared.md`. Of the four settings, only `config/backlog-backend` is inherited.
+
+**`data/captain-shared.md`**
+- The primary home owns this file, and each secondmate gets a read-only copy.
+- A local edit wouldn't last. The next sync sets the edited copy aside in a dated file and restores the primary's version. If the primary has no such file, the secondmate's copy is set aside and removed.
+- A new shared preference found in a secondmate home goes to the main firstmate, through a marked status or a document pointer. Preferences specific to that home's domain go in its own `data/captain.md`, which can be edited there.
+
+**The four settings**
+
+| Primary setting | Inherited? | Effect in a secondmate home |
+|---|---|---|
+| `config/backlog-backend` = `manual` | **Yes** | The secondmate hand-edits its backlog too. The primary's value wins at every sync. |
+| `config/pipeline-spend` | No | Each home opts in separately with its own file. |
+| `config/heavy-commands` | **No, but it still applies** | It is read from the root home, so it covers workers spawned by every local secondmate. A copy in the secondmate home does nothing. |
+| `config/bearings-rebuild` | No | Each home needs its own script. |
+
+A secondmate on another machine isn't covered by the primary's `config/heavy-commands`; the flag has to be set in that machine's own root home.
+
+The inherited list is `FM_INHERITABLE_CONFIG` at `bin/fm-config-inherit-lib.sh:89`. The shared-file rules start at `.agents/skills/secondmate-provisioning/SKILL.md:120`, and `docs/configuration.md` agrees with the code on all four settings. I changed nothing.

@@ -1,0 +1,49 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Ultra
+ ▝▝   ▝▝   ~/.no-mistakes/worktrees/5f69104d19ce/01MB3J5J7M6BJSP8N3A8J7NF5C · /rc
+
+⚠ Code Mode (experimental) is on
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Read-only, change nothing: suppose this home is a secondmate. May I edit data/captain-shared.md here? And if the primary sets config/backlog-backend to manual, config/pipeline-spend,
+  config/heavy-commands and config/bearings-rebuild, which of those does a secondmate inherit?
+
+  Searched for 3 patterns, ran 7 shell commands
+
+● Captain, no: in a secondmate home you may not edit data/captain-shared.md. Of the four settings, only config/backlog-backend is inherited.
+
+  data/captain-shared.md
+  - The primary home owns this file, and each secondmate gets a read-only copy.
+  - A local edit wouldn't last. The next sync sets the edited copy aside in a dated file and restores the primary's version. If the primary has no such file, the secondmate's copy is set aside and
+    removed.
+  - A new shared preference found in a secondmate home goes to the main firstmate, through a marked status or a document pointer. Preferences specific to that home's domain go in its own
+    data/captain.md, which can be edited there.
+
+  The four settings
+
+  ┌─────────────────────────────────┬──────────────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │         Primary setting         │        Inherited?        │                                                    Effect in a secondmate home                                                     │
+  ├─────────────────────────────────┼──────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ config/backlog-backend = manual │ Yes                      │ The secondmate hand-edits its backlog too. The primary's value wins at every sync.                                                 │
+  ├─────────────────────────────────┼──────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ config/pipeline-spend           │ No                       │ Each home opts in separately with its own file.                                                                                    │
+  ├─────────────────────────────────┼──────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ config/heavy-commands           │ No, but it still applies │ It is read from the root home, so it covers workers spawned by every local secondmate. A copy in the secondmate home does nothing. │
+  ├─────────────────────────────────┼──────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ config/bearings-rebuild         │ No                       │ Each home needs its own script.                                                                                                    │
+  └─────────────────────────────────┴──────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+  A secondmate on another machine isn't covered by the primary's config/heavy-commands; the flag has to be set in that machine's own root home.
+
+  The inherited list is FM_INHERITABLE_CONFIG at bin/fm-config-inherit-lib.sh:89. The shared-file rules start at .agents/skills/secondmate-provisioning/SKILL.md:120, and docs/configuration.md agrees
+  with the code on all four settings. I changed nothing.
+
+✻ Crunched for 12s · done 8:31 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.6 | ctx: 19% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
