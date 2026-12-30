@@ -545,3 +545,39 @@ The queue's assertions about focused tests and review do not replace any current
 The queue conservatively refuses preparation alongside any active legacy validation on that base, while the ordinary single-PR path retains its existing conflict guard.
 The implementation uses Python's standard SQLite and `fcntl` modules, so queue behavior is independent of worker runtime and needs no `flock` executable on macOS.
 `tests/fm-integration-queue.test.sh` exercises the public entrypoints using local Git remotes and real OS leases, including dependency eligibility and cycles, failure requeueing, external base movement, changed heads, legacy validation, crash recovery, conflict rejection and successor PR registration.
+
+## Agent-only skill trigger catalogue
+
+This maintenance reference is read only when auditing or maintaining the agent-only trigger catalogue.
+Skill descriptions are the authoritative runtime trigger index; these links collect the conditional reference skills without adding a daily load step.
+These skills are not captain-invocable.
+
+- [`operational-home-layout`](../.agents/skills/operational-home-layout/SKILL.md) - load when locating, interpreting, or changing Firstmate home, config, data, state, project, or generated runtime paths.
+- [`session-start-recovery`](../.agents/skills/session-start-recovery/SKILL.md) - load when the session-start digest reports unfinished checks, actionable diagnostics, recovery inputs, or output requiring interpretation.
+- [`bootstrap-diagnostics`](../.agents/skills/bootstrap-diagnostics/SKILL.md) - load when the session-start digest's bootstrap or network-checks section, or a standalone bin/fm-bootstrap.sh or bin/fm-startup-network.sh run, prints an actionable diagnostic line - MISSING, MISSING_MANUAL, PRESENTATION_UNAVAILABLE, BACKEND_INVALID, NEEDS_GH_AUTH, TANGLE, STARTUP_MEMORY_BUDGET, CREW_DISPATCH invalid, FLEET_SYNC, NETWORK_CHECKS, HOME_SUMMARY, BACKLOG_RECONCILE, SECONDMATE_SYNC, SECONDMATE_LIVENESS, SECONDMATE_HANDOFF, NUDGE_SECONDMATES, or FMX - or reports that an interrupted backlog cleanup may have left an endpoint or local copy.
+  A silent bootstrap section, or any other BOOTSTRAP_INFO fact, means no skill load.
+- [`diagnostic-reasoning`](../.agents/skills/diagnostic-reasoning/SKILL.md) - load before scoping a reported bug and before acting on a diagnostic report.
+- [`ask-user-authority`](../.agents/skills/ask-user-authority/SKILL.md) - single owner of ask-user finding policy.
+  Load before deciding any ask-user finding.
+- [`validation-supervision`](../.agents/skills/validation-supervision/SKILL.md) - load when a ship starts or already has an active no-mistakes validation run, including a mid-run requirement change or finding, and before deciding or answering any ask-user finding.
+- [`ship-landing`](../.agents/skills/ship-landing/SKILL.md) - load when a ship reports a PR or ready branch, when deciding or monitoring landing, and before task cleanup.
+- [`combined-merge`](../.agents/skills/combined-merge/SKILL.md) - load before landing two or more approved PRs on the same project and base at the same time, before a merge that would put another approved PR on that base into conflict, or before any merge on a base where a combined PR is being built or validated; it selects shared-baseline batches, including disjoint green PRs, or trial-merges legacy combined PRs.
+- [`scout-completion`](../.agents/skills/scout-completion/SKILL.md) - load when a scout reports completion, presents a visual artifact for iteration, or is being considered for promotion to implementation.
+- [`quota-array-dispatch`](../.agents/skills/quota-array-dispatch/SKILL.md) - load when a crew-dispatch rule or default resolves to more than one profile candidate.
+- [`harness-adapters`](../.agents/skills/harness-adapters/SKILL.md) - load before spawning or recovering a crewmate or secondmate, handling a trust dialog, sending a harness-specific skill invocation, interrupting or exiting an agent, resuming an exited agent, or verifying a new harness adapter.
+- [`firstmate-orca`](../.agents/skills/firstmate-orca/SKILL.md) - load when switching to Orca, spawning or supervising Orca-backed work, smoke-testing Orca backend behavior, debugging Orca task state, or reconciling Orca-backed task metadata.
+- [`project-management`](../.agents/skills/project-management/SKILL.md) - load before adding, creating, removing, or initializing a project.
+  Cloning or registering a project is add intake and uses the same trigger.
+- [`stuck-crewmate-recovery`](../.agents/skills/stuck-crewmate-recovery/SKILL.md) - load when the session-start digest reports an ordinary direct report's endpoint dead or its metadata has no window, after a stale wake, looping pane, repeated confusion, an answered-by-brief question, an unresponsive crewmate, or a failed steer, and when a live crewmate reports its no-mistakes pipeline dead, unreachable, or timed out.
+- [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md) - load when creating, seeding, validating, launching, recovering, handing backlog to, pushing inherited local material into, or retiring a secondmate home, or when editing data/secondmates.md.
+- [`captain-hold-lifecycle`](../.agents/skills/captain-hold-lifecycle/SKILL.md) - load before treating an investigation, scout report, structured review, or Lavish review as complete, before ending a visual review that exposed a captain decision, when recording or routing the captain's answer, and on any RECORD DIVERGENCE line the wake drain prints.
+- [`away-quiet-supervision`](../.agents/skills/away-quiet-supervision/SKILL.md) - load whenever /afk or /quiet is invoked, an away or quiet record exists, or a marked away-supervisor message arrives.
+- [`process-event-sources`](../.agents/skills/process-event-sources/SKILL.md) - load before arming a long-polling source firstmate owns, before registering a deterministic condition->action watch, on any `procevent <adapter> <source-id> <sequence>` check wake, and on any `process-event source stranded` or `process-event source failed to start` check wake.
+  Never run a registered source's blocking command yourself in a conversational turn.
+- [`fmx-respond`](../.agents/skills/fmx-respond/SKILL.md) - relay playbook, loaded only when Relay is enabled.
+  Load on an "x-mention <request_id>", "x-mode-error ...", or "public-followup ..." check wake, on milestone and terminal wakes for a Relay-linked task before posting completion follow-ups, and whenever a promised final public reply must be created, reconciled, or delivered.
+- [`firstmate-codexapp`](../.agents/skills/firstmate-codexapp/SKILL.md) - load before creating, reading, steering, archiving, debugging, or reviewing a Codex App visible thread for Firstmate work, and before responding to requests to make Codex App native to Firstmate.
+- [`context-handoff`](../.agents/skills/context-handoff/SKILL.md) - agent-only procedure for the opt-in worker context handoff.
+  A Claude or Codex worker loads it when a PostToolUse notice from bin/fm-context-handoff.sh names this skill: its context reached the handoff threshold (with auto-compaction held off, on a Haiku worker at its 80000 prompt-token cap, or, on a compact-first Codex worker, still after auto-compaction), and it must write a handoff document so a fresh worker can continue the same task.
+  Firstmate loads its supervisor section on a `blocked [key=context-handoff-<n>]` status event, when a worker reports its context handoff ready, and replaces the worker with the one deterministic command there.
+- [`firstmate-coding-guidelines`](../.agents/skills/firstmate-coding-guidelines/SKILL.md) - load before editing firstmate's shared, tracked material as defined by AGENTS.md section 1, whether working as firstmate directly or as a crewmate briefed on a firstmate-repo task.
