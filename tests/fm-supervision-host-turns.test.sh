@@ -332,8 +332,8 @@ test_restarted_host_stops_what_a_killed_predecessor_left() {
   pass "host: a restarted host stops, by recorded identity, the cycle a killed predecessor left running"
 }
 
-test_park_exit_probe_uses_half_second_child_sleeps() {
-  local home host_pid
+test_park_exit_probe_uses_half_second_waits() {
+  local home host_pid arm version
   home=$(make_home park-cadence attended)
   cat > "$home/fakebin/sleep" <<'SH'
 #!/bin/bash
@@ -352,10 +352,25 @@ SH
   host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$home/state/.supervision-host")
   [ -n "$host_pid" ] || fail "park-cadence: no recorded host"
   printf '%s\n' "$host_pid" > "$home/probe-host"
-  wait_until 100 test -s "$home/park-sleeps" || fail "park-cadence: no child sleep observed"
-  [ "$(sort -u "$home/park-sleeps")" = 0.5 ] || fail "park-cadence: exit probing did not use half-second sleeps"
+  version=$(PATH="$home/fakebin:$PATH" bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')
+  case "$version" in
+    3.*|4.0)
+      wait_until 100 test -s "$home/park-sleeps" || fail "park-cadence: no fallback child sleep observed"
+      [ "$(sort -u "$home/park-sleeps")" = 0.5 ] || fail "park-cadence: fallback exit probing did not use half-second sleeps"
+      ;;
+    *)
+      sleep 2
+      [ ! -s "$home/park-sleeps" ] || fail "park-cadence: Bash $version started child sleeps instead of using its builtin wait"
+      ;;
+  esac
+  [ ! -s "$home/host.rc" ] || fail "park-cadence: the host stopped before its arm"
+  arm=$(awk -F '\t' '$1 == "arm" { print $2; exit }' "$home/state/.supervision-host")
+  [ -n "$arm" ] || fail "park-cadence: no recorded arm"
+  kill -KILL "$arm"
+  wait_until 30 host_exited "$home" || fail "park-cadence: the host did not observe its arm exit within 3 seconds"
+  expect_code 0 "$(cat "$home/host.rc")" "park-cadence: an arm exit without a wake must exit 0"
   stop_home_processes "$home"
-  pass "host: parked child-exit sampling uses ordinary half-second sleeps"
+  pass "host: parked exit probing uses the supported half-second wait and observes its arm exit"
 }
 
 test_park_boundary_ends_the_park_before_the_hook_timeout() {
@@ -550,7 +565,7 @@ test_park_limit_lets_a_turn_outlive_the_boundary() {
   pass "host: an owner's later park limit lets a turn outlive the boundary, and no other limit does"
 }
 
-test_park_exit_probe_uses_half_second_child_sleeps
+test_park_exit_probe_uses_half_second_waits
 test_away_wake_is_handled_on_the_engine_and_never_reaches_main
 test_away_turn_without_a_report_hands_the_wake_to_main
 test_return_during_an_engine_turn_hands_its_outcomes_to_main

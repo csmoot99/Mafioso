@@ -1710,7 +1710,7 @@ install_host_process_shims() {  # <home>
     real=$(command -v "$name") || continue
     cat > "$home/fakebin/$name" <<SH
 #!/usr/bin/env bash
-if [ -f "\$FM_HOME/probe-host" ]; then
+if [ -f "\$FM_HOME/probe-host" ] && [ ! -f "\$FM_HOME/probe-done" ]; then
   IFS= read -r host < "\$FM_HOME/probe-host" || true
   arms=' '
   while IFS=\$'\t' read -r role pid _; do
@@ -1722,6 +1722,9 @@ if [ -f "\$FM_HOME/probe-host" ]; then
     case "\$arms" in *" \$p "*) break ;; esac
     if [ "\$p" = "\$host" ]; then
       printf '%s\n' "$name \$*" >> "\$FM_HOME/host-processes"
+      # One observed close process proves the quiet window was instrumented.
+      # Stop walking ancestry for every command in the remaining cleanup.
+      [ ! -f "\$FM_HOME/probe-closing" ] || : > "\$FM_HOME/probe-done"
       break
     fi
     p=\$("$real_ps" -o ppid= -p "\$p" 2>/dev/null)
@@ -1752,6 +1755,7 @@ test_parked_host_starts_no_process_once_its_arm_reported() {
   printf '%s\n' "$host_pid" > "$home/probe-host"
   sleep 3
   window=$(cat "$home/host-processes" 2>/dev/null)
+  : > "$home/probe-closing"
   append_status "$home" 'which export format?' needs-decision
   wait_until 600 host_exited "$home" || fail "park-processes: the close did not reach main"
   rm -f "$home/probe-host"
