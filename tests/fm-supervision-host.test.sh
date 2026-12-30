@@ -1699,6 +1699,137 @@ test_attended_wake_with_an_unreadable_mirror_reaches_main() {
   pass "host: an attended wake whose mirror is missing, cannot be read (at the feed or at the prompt), or holds a malformed entry reaches main before any engine turn, and the cursor stays put"
 }
 
+# Shims for the commands a parked host could start. Each one logs its own
+# command line to $FM_HOME/host-processes when the host started it, directly
+# or through its subshells, and not through an arm, and only while
+# $FM_HOME/probe-host names the host. It uses builtins and the real ps only.
+install_host_process_shims() {  # <home>
+  local home=$1 name real real_ps
+  real_ps=$(command -v ps) || fail "fixture: ps is missing"
+  for name in sleep cat od tr sed awk ps grep head wc date mktemp mv rm rmdir mkfifo; do
+    real=$(command -v "$name") || continue
+    cat > "$home/fakebin/$name" <<SH
+#!/usr/bin/env bash
+if [ -f "\$FM_HOME/probe-host" ]; then
+  IFS= read -r host < "\$FM_HOME/probe-host" || true
+  arms=' '
+  while IFS=\$'\t' read -r role pid _; do
+    [ "\$role" != arm ] || arms="\$arms\$pid "
+  done < "\$FM_HOME/state/.supervision-host"
+  p=\$PPID
+  n=0
+  while [ "\$n" -lt 8 ] && [ -n "\$p" ] && [ "\$p" -gt 1 ]; do
+    case "\$arms" in *" \$p "*) break ;; esac
+    if [ "\$p" = "\$host" ]; then
+      printf '%s\n' "$name \$*" >> "\$FM_HOME/host-processes"
+      break
+    fi
+    p=\$("$real_ps" -o ppid= -p "\$p" 2>/dev/null)
+    p=\${p//[[:space:]]/}
+    n=\$((n + 1))
+  done
+fi
+exec "$real" "\$@"
+SH
+    chmod +x "$home/fakebin/$name"
+  done
+}
+
+# Once the arm has reported, the wait for its close starts no process on Bash
+# 4.1 and later, and only half-second sleeps on Bash 3.2, which has no
+# fractional read timeout. The close that ends the window proves the shims see
+# the host's own processes, so a quiet window cannot pass vacuously.
+test_parked_host_starts_no_process_once_its_arm_reported() {
+  local home host_pid version window
+  home=$(make_home park-processes attended)
+  install_host_process_shims "$home"
+  start_host "$home"
+  wait_until 150 grep -qs '^watcher: started ' "$home/host.out" || fail "park-processes: the arm never reported"
+  host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$home/state/.supervision-host")
+  [ -n "$host_pid" ] || fail "park-processes: no recorded host"
+  # Two more polls let the host take the refresh that follows the report.
+  sleep 2.5
+  printf '%s\n' "$host_pid" > "$home/probe-host"
+  sleep 3
+  window=$(cat "$home/host-processes" 2>/dev/null)
+  append_status "$home" 'which export format?' needs-decision
+  wait_until 600 host_exited "$home" || fail "park-processes: the close did not reach main"
+  rm -f "$home/probe-host"
+  [ "$(wc -l < "$home/host-processes" | tr -d ' ')" -gt "$(printf '%s' "$window" | grep -c .)" ] \
+    || fail "park-processes: the shims saw no process from the host's close, so the quiet window proves nothing"
+  version=$(PATH="$home/fakebin:$PATH" bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')
+  case "$version" in
+    3.*|4.0)
+      [ -n "$window" ] || fail "park-processes: Bash $version should probe with child sleeps"
+      ! printf '%s\n' "$window" | grep -qvx 'sleep 0.5' \
+        || fail "park-processes: the parked host started more than half-second sleeps: $window"
+      ;;
+    *)
+      [ -z "$window" ] || fail "park-processes: the parked host started processes while waiting: $window"
+      ;;
+  esac
+  pass "host: a parked host whose arm reported waits for the close without starting processes (Bash $version)"
+}
+
+# An arm that disappears without printing a close ends the wait at the next
+# half-second probe, and the host passes the arm's result through exactly as
+# without the host.
+test_arm_that_disappears_ends_the_wait() {
+  local home arm
+  home=$(make_home arm-gone attended)
+  start_host "$home"
+  wait_until 150 grep -qs '^watcher: started ' "$home/host.out" || fail "arm-gone: the arm never reported"
+  arm=$(awk -F '\t' '$1 == "arm" { print $2; exit }' "$home/state/.supervision-host")
+  [ -n "$arm" ] || fail "arm-gone: no recorded arm"
+  kill -KILL "$arm"
+  wait_until 30 host_exited "$home" || fail "arm-gone: the host did not see its arm disappear within 3 seconds"
+  expect_code 0 "$(cat "$home/host.rc")" "a close without a wake must exit 0"
+  assert_re '	pass-through	a close without a wake' "$home/state/.supervision-host.log" \
+    "the ledger must record the close without a wake"
+  assert_no_re '^supervision-host' "$home/host.out" "a close without a wake must reach the owner as the arm printed it"
+  stop_home_processes "$home"
+  pass "host: an arm that disappears without a close ends the wait within a probe"
+}
+
+# A stop that lands in the wait for the arm's close must run the whole cleanup:
+# the exit code is 128 plus the signal number, and no host state file remains.
+# The Bash abort this guards against misses some stops, so each signal stops
+# three hosts at different moments of the half-second probe.
+test_parked_host_stopped_by_a_signal_cleans_up() {
+  local home host_pid signal want f i
+  for signal in TERM HUP; do
+    for i in 1 2 3; do
+      home=$(make_home "park-stop-$signal-$i" attended)
+      start_host "$home"
+    done
+  done
+  for home in "$TMP_ROOT"/park-stop-*; do
+    wait_until 300 grep -qs '^watcher: started ' "$home/host.out" || fail "park-stop: the arm never reported in $home"
+  done
+  # Let the hosts settle into their half-second probes.
+  sleep 2.5
+  for home in "$TMP_ROOT"/park-stop-*; do
+    signal=${home##*/park-stop-}
+    host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$home/state/.supervision-host")
+    [ -n "$host_pid" ] || fail "park-stop: no recorded host in $home"
+    kill -"${signal%-*}" "$host_pid"
+    sleep 0.17
+  done
+  for home in "$TMP_ROOT"/park-stop-*; do
+    signal=${home##*/park-stop-}
+    case "$signal" in TERM-*) want=143 ;; *) want=129 ;; esac
+    wait_until 600 host_exited "$home" || fail "park-stop $signal: the host did not exit"
+    expect_code "$want" "$(cat "$home/host.rc")" "park-stop $signal: the stopped host must exit with the signal's code"
+    for f in "$home/state/.supervision-host" "$home"/state/.supervision-host-arm.* "$home"/state/.supervision-host.tmp.*; do
+      [ ! -e "$f" ] || fail "park-stop $signal: the stopped host left $f behind"
+    done
+    stop_home_processes "$home"
+  done
+  pass "host: a parked host stopped by TERM or HUP exits with the signal's code and removes its state files"
+}
+
+
+
 test_claude_stop_hook_restores_handoff_when_successor_closed_before_exit_to_main
 test_claude_stop_hook_restores_handoff_when_successor_closed_mid_engine_turn
 test_claude_stop_hook_notifies_when_closed_successor_downtime_restore_fails
@@ -1843,3 +1974,7 @@ test_mid_run_release_waits_for_the_lock() {
 test_grant_cleanup_is_bounded_under_contention
 test_host_exits_on_term_while_the_queue_lock_is_held
 test_mid_run_release_waits_for_the_lock
+
+test_parked_host_starts_no_process_once_its_arm_reported
+test_arm_that_disappears_ends_the_wait
+test_parked_host_stopped_by_a_signal_cleans_up
