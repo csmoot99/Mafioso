@@ -1,0 +1,23 @@
+$ fm-inbox.sh note please check the deploy
+queued 1798665333-9gdTYW
+  please check the deploy
+  firstmate will pick this up at its next check.
+[exit 0]
+id=1798665333-p2PrGb
+$ fm-inbox.sh reply 1798665333-p2PrGb --help
+fm-inbox: usage: fm-inbox.sh reply [--json] [--] <id> <text>... (or: reply [--json] <id> -)
+[exit 1]
+$ fm-inbox.sh reply 1798665333-p2PrGb -h
+fm-inbox: usage: fm-inbox.sh reply [--json] [--] <id> <text>... (or: reply [--json] <id> -)
+[exit 1]
+$ fm-inbox.sh reply --help
+fm-inbox: usage: fm-inbox.sh reply [--json] [--] <id> <text>... (or: reply [--json] <id> -)
+[exit 1]
+$ fm-inbox.sh reply 1798665333-p2PrGb --jsn
+fm-inbox: unknown option for reply: --jsn
+[exit 1]
+$ fm-inbox.sh reply 1798665333-p2PrGb -- --literal-dashes
+replied 1798665333-p2PrGb
+[exit 0]
+/tmp/fm-lab.hnk75c/state/inbox/.replies/.seq
+/tmp/fm-lab.hnk75c/state/inbox/.replies/1798665333-p2PrGb

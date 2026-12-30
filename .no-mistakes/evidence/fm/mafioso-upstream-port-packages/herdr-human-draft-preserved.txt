@@ -1,0 +1,14 @@
+== draft that only starts like the doorbell ==
+$ /home/work/.no-mistakes/worktrees/5f69104d19ce/01MB4C3HH812GMCWJFEQ0CNWPH/bin/fm-send.sh w1 Reply with the single word ACK and nothing else.
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.MYvAix
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.MYvAix/state/w1.inbox/001.msg and the watcher will re-ring
+[exit 0]
+
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'w1.inbox'  and
+  also my own half typed note
+─────────────────────────────────────────────────────
+  Opus 5.6
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -1,0 +1,452 @@
+================================================================================
+SESSION START - /tmp/fm-lab.MYvAix
+================================================================================
+
+LOCK
+--------------------------------------------------------------------------------
+lock acquired: harness pid 863680
+
+BOOTSTRAP
+--------------------------------------------------------------------------------
+(silent - all good)
+
+WAKE QUEUE
+--------------------------------------------------------------------------------
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+================================================================================
+SUPERVISION OPERATING INSTRUCTIONS - primary harness: claude
+================================================================================
+Current state:
+- Lock: held by this session; this session owns normal supervision unless away mode says otherwise.
+- Away/quiet mode: inactive.
+- X mode: inactive; use the default watcher cadence.
+- Supervision host: on; it takes away-posture wakes and, where the dialog mirror is verified, eligible attended wakes itself, and hands the rest to you (protocol at the end of this block).
+- Ordinary wake: the Stop-owned auto-arm (bin/fm-claude-stop-autoarm.sh) already owns watcher continuity; drain and handle the wake, and do not arm another cycle yourself.
+
+Mode: Claude Stop-hook-owned supervision.
+
+When this session owns supervision and away mode is not active:
+1. Drain first with `bin/fm-wake-drain.sh`.
+   After handling all emitted wakes and reconciling open decisions and unread status lines, run the exact `--ack-through` command printed as `WAKE_ACK_REQUIRED`; until then the work remains durable for idempotent re-handling after interruption.
+2. Routine watcher arm and re-arm are owned by the Stop `asyncRewake` hook (`bin/fm-claude-stop-autoarm.sh`), never by you.
+   Every turn end while supervision is needed launches or attaches one home-scoped watcher cycle with no model command and no model tokens.
+   An actionable close wakes you through the hook's exit-2 rewake, delivered as a `Stop hook feedback` message.
+3. On a `Stop hook feedback` wake (`signal:`, `stale:`, `check:`, or `heartbeat`), run `bin/fm-wake-drain.sh` first and handle the wake.
+   Do not run `bin/fm-watch-arm.sh` after an ordinary wake; the next turn end re-arms automatically when supervision is still needed.
+   Do not invent a wake from an attach-status line alone; drain and act only on real wake records, the drain's `OPEN DECISIONS` and `UNREAD STATUS` entries, or a real watcher reason line.
+4. On the one `Stop hook feedback` automatic-mechanism failure notice (`firstmate watcher auto-arm FAILED ...`), drain, inspect the automatic mechanism failure, and do not turn the notice into a repeating manual-arm loop.
+5. If the Stop hook does not claim the home or reports an exhausted failure, inspect its registration and watcher startup path before ending blind.
+   Keep the Stop-owned automatic mechanism as the only Claude arm owner.
+6. Treat `watcher: started ...` and `watcher: attached ...` inside automatic arm output as proof that one live cycle exists.
+   On attach, the arm follows verified identity-matched successors instead of exiting when the first cycle ends.
+7. The durable wake queue preserves actionable events between a rewake and the next Stop-launched arm, while the bounded turn-end guard prevents a blind Stop when recovery did not start.
+   No PreToolUse hook denies fleet commands based on watcher status.
+   [`watcher-continuity.md`](../watcher-continuity.md) owns the exact session-lock recovery boundary.
+8. The turn-end guard (`bin/fm-turnend-guard.sh --claude`) remains the final backstop.
+   It requires the PID-strict live-watcher and fresh-beacon predicate at the Stop boundary, except for the Claude-specific foreign-live-owner safe exit owned by [`turnend-guard.md`](../turnend-guard.md#guard-predicates); that document also owns the distinct model-aware mid-turn pull-guard rules.
+   Otherwise, it allows the stop when a watcher is healthy or an open auto-arm generation claim owns recovery, while fresh failure epochs advance the bounded one-time attended fail-open progression described there.
+9. Waiting on the hook-owned cycle is silent: do not send idle progress while the watcher is parked.
+
+The watcher itself remains `bin/fm-watch.sh`, and `bin/fm-watch-arm.sh` remains the verified arm wrapper that the Stop hook foregrounds on a home that opted out of the [supervision host](../supervision-host.md) (`config/supervision-host-off`).
+Re-arm attaches to an existing healthy cycle when one is already present and follows its verified successor chain.
+See [`watcher-continuity.md`](../watcher-continuity.md) for the arm-layer successor and clean-close failure contract and the Claude ownership model.
+
+Supervision host: on for this home (`config/supervision-host-off` turns it off; [`supervision-host.md`](../supervision-host.md) owns the design).
+The Stop hook runs the supervision host in the arm's place, and everything above still holds with these additions:
+1. Attended (no away record, including a quiet-mode record; see [Postures](../supervision-host.md#postures)): a headless supervision session takes the wakes the supervision branch may take and never wakes you for a routine outcome, so fewer wakes reach you; check wakes, decision wakes, and whatever it cannot take still reach you exactly as above.
+   `supervision-host: branch-outcome: ...` means it handled a wake and recorded captain outcomes for you: run `bin/fm-wake-drain.sh`, process each entry of its `BRANCH OUTCOMES` section as firstmate from the task's current state, because each entry says how long ago it was recorded (tell the captain, land or merge what is ready, answer or escalate a decision, or act on a blocker; your reply covers only entries still open, as if a settled one, such as a PR since merged, had never been listed), then run the `mark-processed` acknowledgement it prints; every drain presents them again until you do.
+   `supervision-host: the supervision session could not take this wake ...` means the wake is yours: handle it as above.
+   A failing turn may include a `supervision-host:` health note about repeated engine errors: tell the captain when it matters and handle the handed-back wake as usual; during cooldown later attended closes reach you unchanged.
+   Routine outcomes never wake you; your next drain lists only visible routine outcomes under `BRANCH OUTCOMES, ROUTINE` for awareness, with nothing to acknowledge. Silent rows do not appear there, but remain available through `bin/fm-branch-outcome.sh list`.
+2. Away (an away record exists and no daemon runs): the host hands each wake to a headless away session that runs the supervision branch's contract under the record, and you are parked.
+   Only a wake the host hands back reaches you, as `Stop hook feedback` carrying the close plus one `supervision-host: <why>` line.
+   That wake is automatic supervision, not the captain's return: drain and handle it under the away posture, and never run the return from it.
+   After the return, a `supervision-host:` line naming the captain's return during a turn means that turn has visible outcomes missing from the return brief, whether the wake was handled or handed back: relay every following `supervision-host: outcome ...` line to the captain (the rows also remain in `bin/fm-branch-outcome.sh list`), then drain and handle any queued wake before acknowledging.
+   Each such visible outcome is also a queued `check: supervision-host outcome <n> ... was recorded after the captain returned` wake, which the drain presents until acknowledged: relay each outcome once, whichever arrives first, and acknowledge its `BRANCH OUTCOMES` entry too when it has one. Silent outcomes remain in the store but do not generate a handoff line or check wake.
+3. `supervision-host: cycle boundary ...` means the host ended its park at its bound: run `bin/fm-wake-drain.sh`, handle whatever it presents, run its printed acknowledgement (an empty queue prints `--ack-through 0`), and end the turn; the next park starts at that turn end.
+4. A guarded command that exits 6 naming the branch actor's lease means the supervision session is handling that task right now: leave the lease alone and retry after it releases, which it does when its turn ends.
+5. Captain outcomes the away session records stay in the outcome store until the return drain presents them; the return brief (`bin/fm-afk-return.sh`) counts them and points you to the `BRANCH OUTCOMES` section for processing and acknowledgement ([Captain outcomes](../supervision-host.md#captain-outcomes)).
+6. `/afk` writes only the record here (`bin/fm-afk-launch.sh start-native` refuses the away daemon on this home); for `/quiet`, follow the [quiet skill](../../.agents/skills/quiet/SKILL.md).
+
+
+================================================================================
+READ-ONCE CONTRACT
+================================================================================
+Everything below is printed in full for this session start: every state/*.meta,
+a compact data/backlog.md listing, a bounded tail of every state/*.status,
+data/projects.md, data/secondmates.md, data/captain.md, data/captain-shared.md,
+and data/learnings.md.
+Do NOT re-read any of them after reading this digest, and do NOT bulk-read
+data/backlog.md or state/*.status: re-reading everything defeats the entire
+point of this command.
+
+Go to a source directly only when:
+  - this digest flagged it ABSENT (then rebuild or create it per AGENTS.md),
+  - its contents looked unparseable or corrupt,
+  - an individual full status log is needed for older wake-event history, or a
+    status line was capped and its tail matters (each task's full log path is
+    printed with its tail),
+  - a full task body is needed (bin/fm-tasks-axi.sh show <id> --full, or data/backlog.md),
+  - the backlog listing disclosed omitted queued items and this turn needs them,
+  - the NETWORK CHECKS section reported its checks still IN PROGRESS and this
+    turn needs their verdict (bin/fm-startup-network.sh report),
+  - or a STARTUP TRUNCATED banner named the stage that would have printed it, in
+    which case that stage's sources were never emitted and must be reconciled.
+
+================================================================================
+FLEET STATE
+================================================================================
+
+data/backlog.md
+--------------------------------------------------------------------------------
+compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full; ready queued bounded to 20; task bodies omitted)
+
+in flight:
+count: 0
+tasks: 0 in_flight tasks in this backlog
+
+held (captain- or time-gated; an in-flight item that is also held appears in both groups):
+count: 0
+tasks: 0 held tasks in this backlog
+
+blocked queued:
+count: 0
+tasks: 0 blocked queued tasks in this backlog
+
+ready queued (dispatchable now):
+count: 30
+ready[30]{id,state,kind,repo,title}:
+  lab-item-1,queued,task,demo,queued lab backlog item number 1 with a reasonably long description
+  lab-item-2,queued,task,demo,queued lab backlog item number 2 with a reasonably long description
+  lab-item-3,queued,task,demo,queued lab backlog item number 3 with a reasonably long description
+  lab-item-4,queued,task,demo,queued lab backlog item number 4 with a reasonably long description
+  lab-item-5,queued,task,demo,queued lab backlog item number 5 with a reasonably long description
+  lab-item-6,queued,task,demo,queued lab backlog item number 6 with a reasonably long description
+  lab-item-7,queued,task,demo,queued lab backlog item number 7 with a reasonably long description
+  lab-item-8,queued,task,demo,queued lab backlog item number 8 with a reasonably long description
+  lab-item-9,queued,task,demo,queued lab backlog item number 9 with a reasonably long description
+  lab-item-10,queued,task,demo,queued lab backlog item number 10 with a reasonably long description
+  lab-item-11,queued,task,demo,queued lab backlog item number 11 with a reasonably long description
+  lab-item-12,queued,task,demo,queued lab backlog item number 12 with a reasonably long description
+  lab-item-13,queued,task,demo,queued lab backlog item number 13 with a reasonably long description
+  lab-item-14,queued,task,demo,queued lab backlog item number 14 with a reasonably long description
+  lab-item-15,queued,task,demo,queued lab backlog item number 15 with a reasonably long description
+  lab-item-16,queued,task,demo,queued lab backlog item number 16 with a reasonably long description
+  lab-item-17,queued,task,demo,queued lab backlog item number 17 with a reasonably long description
+  lab-item-18,queued,task,demo,queued lab backlog item number 18 with a reasonably long description
+  lab-item-19,queued,task,demo,queued lab backlog item number 19 with a reasonably long description
+  lab-item-20,queued,task,demo,queued lab backlog item number 20 with a reasonably long description
+ready_public_followups: 0 delivery-ready obligations
+(shown 20 of 30 ready queued item(s))
+(10 more queued - bin/fm-tasks-axi.sh ready)
+Full task bodies remain available on demand: bin/fm-tasks-axi.sh show <id> --full when compatible tasks-axi is available, or data/backlog.md.
+
+Work under way (state/*.meta)
+--------------------------------------------------------------------------------
+
+--- t1 ---
+window=nosuch:fm-t1
+worktree=/tmp/none
+project=demo
+harness=claude
+kind=ship
+endpoint: alive (backend=tmux window=nosuch:fm-t1)
+status tail (last 5 line(s), each capped at 220 characters, wake-EVENT history, not current state; full log: /tmp/fm-lab.MYvAix/state/t1.status):
+working: step 4 of task t1 with a long explanatory note about what happened here
+working: step 5 of task t1 with a long explanatory note about what happened here
+working: step 6 of task t1 with a long explanatory note about what happened here
+working: step 7 of task t1 with a long explanatory note about what happened here
+working: step 8 of task t1 with a long explanatory note about what happened here
+
+--- t2 ---
+window=nosuch:fm-t2
+worktree=/tmp/none
+project=demo
+harness=claude
+kind=ship
+endpoint: alive (backend=tmux window=nosuch:fm-t2)
+status tail (last 5 line(s), each capped at 220 characters, wake-EVENT history, not current state; full log: /tmp/fm-lab.MYvAix/state/t2.status):
+working: step 4 of task t2 with a long explanatory note about what happened here
+working: step 5 of task t2 with a long explanatory note about what happened here
+working: step 6 of task t2 with a long explanatory note about what happened here
+working: step 7 of task t2 with a long explanatory note about what happened here
+working: step 8 of task t2 with a long explanatory note about what happened here
+
+--- t3 ---
+window=nosuch:fm-t3
+worktree=/tmp/none
+project=demo
+harness=claude
+kind=ship
+endpoint: alive (backend=tmux window=nosuch:fm-t3)
+status tail (last 5 line(s), each capped at 220 characters, wake-EVENT history, not current state; full log: /tmp/fm-lab.MYvAix/state/t3.status):
+working: step 4 of task t3 with a long explanatory note about what happened here
+working: step 5 of task t3 with a long explanatory note about what happened here
+working: step 6 of task t3 with a long explanatory note about what happened here
+working: step 7 of task t3 with a long explanatory note about what happened here
+working: step 8 of task t3 with a long explanatory note about what happened here
+
+Orphan status logs (state/*.status without matching .meta)
+--------------------------------------------------------------------------------
+(none)
+
+AFK
+--------------------------------------------------------------------------------
+absent
+
+================================================================================
+NETWORK CHECKS
+================================================================================
+completed off the startup path in 2s: GitHub authentication, dead-secondmate relaunch, secondmate convergence, pending handoff delivery, project clone refresh with its drift reporting, and inactive terminal-outcome reconciliation.
+(silent - no problems found)
+
+================================================================================
+CONTEXT
+================================================================================
+
+data/projects.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/secondmates.md
+--------------------------------------------------------------------------------
+ABSENT
+
+data/captain.md
+--------------------------------------------------------------------------------
+- Captain preference 1: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 2: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 3: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 4: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 5: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 6: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 7: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 8: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 9: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 10: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 11: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 12: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 13: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 14: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 15: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 16: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 17: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 18: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 19: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 20: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 21: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 22: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 23: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 24: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 25: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 26: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 27: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 28: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 29: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 30: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 31: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 32: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 33: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 34: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 35: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 36: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 37: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 38: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 39: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 40: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 41: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 42: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 43: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 44: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 45: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 46: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 47: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 48: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 49: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 50: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 51: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 52: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 53: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 54: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 55: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 56: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 57: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 58: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 59: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 60: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 61: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 62: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 63: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 64: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 65: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 66: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 67: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 68: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 69: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 70: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 71: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 72: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 73: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 74: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 75: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 76: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 77: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 78: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 79: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 80: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 81: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 82: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 83: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 84: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 85: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 86: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 87: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 88: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 89: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 90: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 91: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 92: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 93: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 94: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 95: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 96: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 97: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 98: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 99: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 100: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 101: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 102: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 103: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 104: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 105: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 106: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 107: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 108: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 109: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 110: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 111: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 112: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 113: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 114: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 115: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 116: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 117: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 118: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 119: prefers terse reports, no filler, evidence first, and never merge without asking.
+- Captain preference 120: prefers terse reports, no filler, evidence first, and never merge without asking.
+
+data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)
+--------------------------------------------------------------------------------
+ABSENT
+
+data/learnings.md
+--------------------------------------------------------------------------------
+- Learning 1: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 2: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 3: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 4: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 5: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 6: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 7: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 8: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 9: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 10: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 11: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 12: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 13: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 14: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 15: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 16: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 17: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 18: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 19: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 20: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 21: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 22: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 23: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 24: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 25: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 26: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 27: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 28: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 29: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 30: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 31: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 32: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 33: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 34: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 35: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 36: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 37: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 38: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 39: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 40: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 41: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 42: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 43: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 44: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 45: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 46: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 47: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 48: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 49: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 50: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 51: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 52: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 53: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 54: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 55: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 56: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 57: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 58: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 59: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 60: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 61: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 62: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 63: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 64: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 65: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 66: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 67: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 68: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 69: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 70: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 71: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 72: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 73: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 74: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 75: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 76: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 77: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 78: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 79: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 80: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 81: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 82: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 83: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 84: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 85: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 86: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 87: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 88: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 89: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 90: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 91: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 92: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 93: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 94: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 95: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 96: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 97: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 98: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 99: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+- Learning 100: the remote runner needs a fresh heartbeat and a live lock owner before it counts as ready.
+
+================================================================================
+NEXT STEP
+================================================================================
+Follow the supervision operating instructions block above for harness 'claude'.
+This script never starts supervision itself.
+
+The digest above is complete for this session start. The READ-ONCE CONTRACT
+section near the top of it governs what may still be read from disk.

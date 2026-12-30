@@ -1,0 +1,22 @@
+== BASE: send to missing window fm:release ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hnk75c
+error: text not submitted to fm:release (delivery unconfirmed; verdict=unknown; tried meta=/tmp/fm-lab.hnk75c/state/fm:release.meta; metadata window/terminal lookup; backend=tmux; endpoint=verified)
+[exit 1]
+-- window release-old now shows:
+bash-5.3$ /status-for-release
+bash: /status-for-release: No such file or directory
+bash-5.3$
+== BRANCH: send to missing window fm:release ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hnk75c
+error: text not sent to fm:release (tmux send failed; tried meta=/tmp/fm-lab.hnk75c/state/fm:release.meta; metadata window/terminal lookup; backend=tmux; endpoint=verified)
+[exit 1]
+-- window release-old now shows:
+bash-5.3$
+== BRANCH: exact window still works ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.hnk75c
+error: text not submitted to fm:release-old (delivery unconfirmed; verdict=unknown; tried meta=/tmp/fm-lab.hnk75c/state/fm:release-old.meta; metadata window/terminal lookup; backend=tmux; endpoint=verified)
+[exit 1]
+-- window release-old now shows:
+bash-5.3$ /exact-window
+bash: /exact-window: No such file or directory
+bash-5.3$

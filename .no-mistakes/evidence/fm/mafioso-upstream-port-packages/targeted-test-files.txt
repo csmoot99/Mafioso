@@ -1,0 +1,11 @@
+tests/fm-backend-tmux-smoke.test.sh rc=0 6s
+tests/fm-captain-hold-lifecycle.test.sh rc=0 570s
+tests/fm-cd-pretool-check.test.sh rc=0 23s
+tests/fm-herdr-session-cleanup.test.sh rc=0 12s
+tests/fm-inbox.test.sh rc=0 9s
+tests/fm-procevent-quota.test.sh rc=0 19s
+tests/fm-remote-job.test.sh rc=0 151s
+tests/fm-session-start.test.sh rc=0 296s
+tests/fm-subagent-pretool-check.test.sh rc=0 37s
+tests/fm-supervision-host.test.sh rc=0 433s
+tests/fm-task-inbox.test.sh rc=0 77s

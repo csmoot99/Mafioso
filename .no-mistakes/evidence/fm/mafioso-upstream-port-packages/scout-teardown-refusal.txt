@@ -1,0 +1,51 @@
+$ bin/fm-teardown.sh scout1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.MHf4YA
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-captain-hold: origin scout1 has no completed captain-call inventory
+REFUSED: scout task scout1 has not passed the captain-call completion gate.
+Open captain decisions block it (2):
+  route: choose route north or route south
+  access: open or restricted sample access
+Answer one with the captain's words: bin/fm-send.sh scout1 --resolve-key <key> "<captain's answer>"
+Or hold each for the captain and record the inventory:
+  bin/fm-captain-hold.sh hold <call-id> --title "<title>" --reason "<question>" --origin scout1
+  bin/fm-captain-hold.sh complete scout1 <call-id>...
+No captain-call inventory is recorded for scout1 yet.
+[exit 1]
+$ bin/fm-teardown.sh scout1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.MHf4YA
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-captain-hold: origin scout1 has no completed captain-call inventory
+REFUSED: scout task scout1 has not passed the captain-call completion gate.
+Open captain decisions block it (7):
+  route: choose route north or route south
+  access: open or restricted sample access
+  extra3: extra question 3
+  extra4: extra question 4
+  extra5: extra question 5
+  ... and 2 more in state/scout1.status
+Answer one with the captain's words: bin/fm-send.sh scout1 --resolve-key <key> "<captain's answer>"
+Or hold each for the captain and record the inventory:
+  bin/fm-captain-hold.sh hold <call-id> --title "<title>" --reason "<question>" --origin scout1
+  bin/fm-captain-hold.sh complete scout1 <call-id>...
+No captain-call inventory is recorded for scout1 yet.
+[exit 1]
+scout1.meta
+scout1.status
+7
+$ bin/fm-captain-hold.sh hold call-route --title Route --reason north or south --origin scout1
+call-route
+[exit 0]
+$ bin/fm-captain-hold.sh complete scout1 call-route
+complete: scout1 captain-call inventory reviewed (call-route)
+[exit 0]
+$ bin/fm-teardown.sh scout1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.MHf4YA
+error: task scout1's record has no spawn_gen that identifies one exact incarnation (task record /tmp/fm-lab.MHf4YA/state/scout1.meta has 0 spawn generation fields; exactly one is required); refusing automatic teardown - relaunch the task to publish an unambiguous incarnation, then retry teardown, or pass --legacy-record once its recorded endpoint is confirmed dead or agent-less
+[exit 1]
