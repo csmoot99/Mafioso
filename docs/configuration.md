@@ -139,7 +139,7 @@ This is a location and authority reference; script headers and help remain the o
 | `branch-outcomes.jsonl`, `.branch-outcomes-cursor`, `.branch-outcomes-processed`, `.<task>.branch-outcome-index`, `.branch-outcome-index-ready`, `.branch-outcomes-tail.jsonl` | `bin/fm-branch-outcome.sh` owns outcomes, cursors, processed markers, and bounded caches. |
 | `branch-session/`, `.branch-session`, `.branch-mirror-cursor` | Extension-owned [Pi supervision branch](pi-supervision-branch.md) conversations and mirror pointers. |
 | `.branch-eligible-rows`, `.branch-eligible-owner`, `.main-eligible-rows`, `.main-presented-rows`, `.main-presented-session` | [Watcher continuity](watcher-continuity.md) owns actor claims and acknowledgement. |
-| `.supervision-host*`, `.lease-<task>` | Only `bin/fm-supervision-host.sh` and `bin/fm-lease-lib.sh` manage supervision-host records and per-task actor authority. |
+| `.supervision-host*`, `.lease-<task>` | `bin/fm-supervision-host.sh` owns the supervision-host contract; `bin/fm-lease-lib.sh` owns per-task actor authority and `bin/fm-lease.sh` exposes its claim/release/sweep operations; never touch these records by hand. |
 | `x-watch.check.sh`, `x-inbox/`, `x-context/`, `x-outbox/`, `public-followup/`, `x-poll.error`, `x-poll.claim-error` | [Relay](#relay-env) and [Promised public replies](#promised-public-replies-statepublic-followup) own activation, retained reply context, previews, deduplication, and terminal reply receipts. |
 | `tool-updates.check.sh`, `.tool-updates` | [Watched tool updates](#watched-tool-updates-configwatched-toolsjson) and `bin/fm-tool-update-check.sh` own the trusted poll and pending-update deduplication. |
 | `mail.check.sh`, `.mail-check`, `.mail-seen`, `.mail-woken`, `.mail-retry`, `.mail-retry-pos`, `.mail-turn`, `.mail-seen.lock` | [Mail plane](#mail-plane-env), `bin/fm-mail-check.sh`, and sole cursor writer `bin/fm-mail.sh`. |
@@ -163,7 +163,7 @@ This is a location and authority reference; script headers and help remain the o
 | `.subsuper-*`, `.supervise-daemon.*` | Sub-supervisor internals; never touch by hand. |
 
 Only `.<id>.open-decisions-cursor`, `.<id>.home-appends` with its lock, and `.watch-triage.log` are explicitly disposable here.
-Deleting the decision cursor forces one full status re-fold; deleting home-append accounting affects annotation rather than presentation, so signal annotations and unread-status output still show the lines.
+Deleting the decision cursor forces one full status re-fold; deleting home-append accounting can make this home's bookkeeping growth wake it again, but never changes presentation: signal annotations and unread-status output still show the lines.
 The triage log is debug-only and never an authority source.
 These cache exceptions do not authorize deleting any other generated record.
 
@@ -2608,7 +2608,7 @@ Some built-in sources carry the captain's answer to a captain-held task, and wha
 
 **Rebuild a board after answers**
 
-An optional `config/bearings-rebuild` Bash script declares how this home rebuilds its board from fresh inputs.
+An optional `config/bearings-rebuild` Bash script declares how this home rebuilds its board from fresh inputs; it is home-local, gitignored, and not inherited by secondmates.
 For a home with a private board builder, its contents can be `exec bash "$FM_HOME/data/decision-board/build.sh"`.
 The file is trusted home configuration, not text from a board answer, and runs from `FM_HOME` with `FM_HOME` exported.
 After a successful `bin/fm-captain-hold.sh answer` records and closes or releases a call, `bin/fm-bearings-rebuild.sh` requests the rebuild; keyed `answers` from Lavish or other channels reach the same owner.
