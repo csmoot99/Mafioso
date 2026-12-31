@@ -116,6 +116,23 @@ count=0
 [ ! -f "$QUOTA_AXI_COUNT" ] || read -r count < "$QUOTA_AXI_COUNT"
 count=$((count + 1))
 printf '%s\n' "$count" > "$QUOTA_AXI_COUNT"
+case "${QUOTA_AXI_FAILED_SNAPSHOT:-}" in
+  garbage) printf 'not quota JSON\n'; exit 1 ;;
+  missing) printf '{"schemaVersion":5,"providers":[{"provider":"claude","quotaSemantics":{"status":"unknown","effectiveAvailability":[]}}]}\n'; exit 1 ;;
+  unavailable|rate_limited)
+    if [ "$count" -le 4 ]; then
+      if [ "$QUOTA_AXI_FAILED_SNAPSHOT" = unavailable ]; then
+        availability='[]'
+        semantics=unknown
+      else
+        availability='[{"scope":"all_models","status":"unknown","runway":{"status":"unknown"}}]'
+        semantics=known
+      fi
+      printf '{"schemaVersion":5,"providers":[{"provider":"codex","fetchStatus":"%s","quotaSemantics":{"status":"%s","effectiveAvailability":%s}}]}\n' "$QUOTA_AXI_FAILED_SNAPSHOT" "$semantics" "$availability"
+      exit 1
+    fi
+    ;;
+esac
 if [ "${QUOTA_AXI_SLOW_FIRST:-0}" = 1 ] && [ "$count" -eq 1 ] && [ "${1:-}" != "--version" ]; then
   sleep 10
 fi
@@ -227,6 +244,39 @@ for timeout in timed untimed; do
 done
 ok "timed and untimed polls scope named providers and preserve aggregate reads"
 
+# Failed commands still need a valid snapshot and the watched provider's row.
+for timeout in timed untimed; do
+  timeout_args=()
+  [ "$timeout" = untimed ] || timeout_args=(--timeout 1)
+  for snapshot in garbage missing; do
+    rm -f "$COUNT"
+    out=$(QUOTA_AXI_FAILED_SNAPSHOT="$snapshot" QUOTA_AXI_COUNT="$COUNT" PATH="$FAKEBIN:$PATH" \
+      "$BIN/fm-procevent-quota.sh" poll --interval 0.01 --provider codex ${timeout_args[@]+"${timeout_args[@]}"})
+    printf '%s\n' "$out" | grep -qx 'status: error' || fail "$timeout $snapshot failure did not end with an error: $out"
+    printf '%s\n' "$out" | grep -qx 'condition_polls: 3' || fail "$timeout $snapshot failure did not retain the three-read budget: $out"
+    printf '%s\n' "$out" | grep -qx 'detail: 3 consecutive read failures; last quota-axi read failed' \
+      || fail "$timeout $snapshot failure lost its read-failure detail: $out"
+    [ "$(cat "$COUNT")" = 3 ] || fail "$timeout $snapshot failure did not perform three reads"
+  done
+done
+ok "timed and untimed failed garbage or missing-provider reads end after three polls"
+
+# More than three non-fresh snapshots must stay live until exhaustion is known.
+for timeout in timed untimed; do
+  timeout_args=()
+  [ "$timeout" = untimed ] || timeout_args=(--timeout 1)
+  for snapshot in unavailable rate_limited; do
+    rm -f "$COUNT"
+    out=$(QUOTA_AXI_FAILED_SNAPSHOT="$snapshot" QUOTA_AXI_COUNT="$COUNT" PATH="$FAKEBIN:$PATH" \
+      "$BIN/fm-procevent-quota.sh" poll --interval 0.01 --provider codex ${timeout_args[@]+"${timeout_args[@]}"})
+    printf '%s\n' "$out" | grep -qx 'status: exhausted' || fail "$timeout $snapshot snapshot stopped the provider watch: $out"
+    printf '%s\n' "$out" | grep -qx 'condition_polls: 5' || fail "$timeout $snapshot snapshot did not keep polling: $out"
+    [ "$(cat "$COUNT")" = 5 ] || fail "$timeout $snapshot snapshot did not perform five reads"
+  done
+done
+ok "timed and untimed non-fresh provider snapshots with exit one keep polling"
+
+rm -f "$COUNT"
 out=$(QUOTA_AXI_COUNT="$COUNT" PATH="$FAKEBIN:$PATH" "$BIN/fm-procevent-quota.sh" poll --interval 0.01 --threshold 10 --provider codex --timeout 1)
 printf '%s\n' "$out" | grep -qx 'status: exhausted' || fail "provider watch did not report exhaustion"
 printf '%s\n' "$out" | grep -qx 'condition_polls: 2' || fail "provider watch did not wait through the healthy poll"
