@@ -27,14 +27,15 @@
 # retire     Stop the aggregate watch, or the matching provider watch when
 #            --provider is supplied, and retire the registration.
 #
-# The canonical source id is `quota` for the aggregate tracked provider.
-# A provider named with --provider sets the tracked provider and the source id
-# becomes `quota-<provider>`.
+# With --provider, each poll asks quota-axi for only that provider so it
+# does not consume other providers' rate limits. The source id is
+# `quota-<provider>`. Without a provider, the aggregate watch (`quota`)
+# requests all providers.
+# A valid snapshot containing the requested provider remains usable after a nonzero JSON-read exit.
 #
 # Snapshots may be quota-axi schema 5 or 6 (bin/fm-quota-axi-lib.sh owns the
-# validator). Both watches read every matching account row independently,
-# without combining quotas. A --provider watch restricts those rows to the
-# requested provider; details preserve each row's accountKey when present.
+# validator). Both watches evaluate each matching account row independently,
+# without combining quotas. Details preserve each row's accountKey when present.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -114,6 +115,8 @@ valid_percent() {
 # unsupported or unparseable version string.
 quota_json() {
   local timeout=${1:-} output rc=0
+  local -a provider_args=()
+  [ -z "$PROVIDER" ] || provider_args=(--provider "$PROVIDER")
   if ! command -v quota-axi >/dev/null 2>&1; then
     return 2
   fi
@@ -128,19 +131,21 @@ quota_json() {
     fi
     fm_quota_axi_version_compatible "$output" || return 3
     rc=0
-    output=$(fm_run_timed "$timeout" quota-axi --json 2>/dev/null </dev/null) || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      if fm_timed_out "$rc"; then
-        return 1
-      fi
-      return 4
+    output=$(fm_run_timed "$timeout" quota-axi --json ${provider_args[@]+"${provider_args[@]}"} 2>/dev/null </dev/null) || rc=$?
+    if [ "$rc" -ne 0 ] && fm_timed_out "$rc"; then
+      return 1
     fi
   else
     rc=0
     output=$(quota-axi --version 2>/dev/null </dev/null) || rc=$?
     [ "$rc" -eq 0 ] || return 4
     fm_quota_axi_version_compatible "$output" || return 3
-    output=$(quota-axi --json 2>/dev/null </dev/null) || return 4
+    output=$(quota-axi --json ${provider_args[@]+"${provider_args[@]}"} 2>/dev/null </dev/null) || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    [ -n "$PROVIDER" ] &&
+      printf '%s\n' "$output" | fm_quota_json_valid &&
+      printf '%s\n' "$output" | jq -e --arg provider "$PROVIDER" 'any(.providers[]; .provider == $provider)' >/dev/null 2>&1 || return 4
   fi
   printf '%s\n' "$output"
 }

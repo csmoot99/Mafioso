@@ -43,6 +43,10 @@ cleanup_all() {
 SHIM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-backend-smoke.XXXXXX")
 cat > "$SHIM_DIR/tmux" <<SH
 #!/usr/bin/env bash
+if [ "\${FM_TEST_TMUX_LIST_UNREADABLE:-0}" = 1 ] && [ "\$1" = list-windows ]; then
+  printf 'fixture: window inventory temporarily unreadable\n' >&2
+  exit 1
+fi
 exec "$REAL_TMUX" -L "$SOCKET" "\$@"
 SH
 chmod +x "$SHIM_DIR/tmux"
@@ -119,6 +123,19 @@ case "$out" in
   *) fail "real tmux: send_literal + send_key(Enter) did not submit and echo the line"$'\n'"$out" ;;
 esac
 pass "real tmux: fm_backend_tmux_send_literal + fm_backend_tmux_send_key Enter submit as two separate steps"
+
+# An unreadable inventory says nothing about an existing target's ability to
+# accept input. Prove the injected read failure, then observe execution rather
+# than treating a submit verdict or echoed command as delivery evidence.
+if FM_TEST_TMUX_LIST_UNREADABLE=1 tmux list-windows -t "$SESSION" >/dev/null 2>&1; then
+  fail "fixture: the window inventory read did not fail"
+fi
+FM_TEST_TMUX_LIST_UNREADABLE=1 fm_backend_tmux_send_text_submit "$TARGET" \
+  "printf 'inventory-%s\\n' delivered" 1 0.1 0 >/dev/null \
+  || fail "an unreadable inventory prevented submission to an existing target"
+wait_for_capture_text "$TARGET" inventory-delivered \
+  || fail "an existing target did not execute the message while inventory was unreadable"
+pass "real tmux: an unreadable window inventory does not lose a message to an existing target"
 
 # --- capture bounds -----------------------------------------------------------
 # Print enough numbered lines to overflow the pane's visible height, then
