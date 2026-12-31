@@ -1,0 +1,119 @@
+=== human draft
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯ please do not submit this half-written thought
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.qfKbfJ/state/demo.inbox/004.msg and the watcher will re-ring
+-- after send:
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯ please do not submit this half-written thought
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+004.msg
+handled
+=== clipped doorbell with human text appended
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and wait, the captain says
+  hold off
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.qfKbfJ/state/demo.inbox/005.msg and the watcher will re-ring
+-- after send:
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and wait, the captain says
+  hold off
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+004.msg
+005.msg
+handled
+=== clipped doorbell with an internal blank row
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and
+
+  read and
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.qfKbfJ/state/demo.inbox/006.msg and the watcher will re-ring
+-- after send:
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and
+
+  read and
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+004.msg
+005.msg
+006.msg
+handled
+=== prefix shorter than the doorbell head
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruct
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.qfKbfJ/state/demo.inbox/007.msg and the watcher will re-ring
+-- after send:
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruct
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+004.msg
+005.msg
+006.msg
+007.msg
+handled
+=== final
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+/tmp/fm-lab.qfKbfJ/state/demo.inbox:
+004.msg
+005.msg
+006.msg
+007.msg
+handled
+
+/tmp/fm-lab.qfKbfJ/state/demo.inbox/handled:
+001.msg
+002.msg
+003.msg

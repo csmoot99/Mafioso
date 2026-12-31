@@ -1,0 +1,33 @@
+=== base
+note id=1798690147-bgaGxE
+$ fm-inbox.sh reply 1798690147-bgaGxE --help
+replied 1798690147-bgaGxE
+$ fm-inbox.sh reply --help
+fm-inbox: no such note: --help
+$ fm-inbox.sh reply 1798690147-bgaGxE --bogus
+fm-inbox: reply already recorded for 1798690147-bgaGxE
+replies on disk:
+(eval):5: no matches found: /tmp/fm-lab.w9nefe/in-base/state/inbox*/repl*
+$ fm-inbox.sh receipts --all-replies
+{"schema":"fm-inbox-receipts.v1","home":"fm-lab.w9nefe/in-base","generated":"2026-12-31T04:09:07Z","pending":[{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","source":"text","request_id":null,"body":"question from the captain","acknowledged":false,"announced":true,"reply":{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","body":"--help","cursor":"000000000001"}}],"handled":[],"replies":[{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","body":"-
+$ fm-inbox.sh reply -- 1798690147-bgaGxE --dash-leading answer
+fm-inbox: no such note: --
+$ fm-inbox.sh receipts --all-replies
+{"schema":"fm-inbox-receipts.v1","home":"fm-lab.w9nefe/in-base","generated":"2026-12-31T04:09:07Z","pending":[{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","source":"text","request_id":null,"body":"question from the captain","acknowledged":false,"announced":true,"reply":{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","body":"--help","cursor":"000000000001"}}],"handled":[],"replies":[{"id":"1798690147-bgaGxE","at":"2026-12-31T04:09:07Z","body":"-
+=== target
+note id=1798690147-k7hvof
+$ fm-inbox.sh reply 1798690147-k7hvof --help
+fm-inbox: usage: fm-inbox.sh reply [--json] [--] <id> <text>... (or: reply [--json] <id> -)
+$ fm-inbox.sh reply --help
+fm-inbox: usage: fm-inbox.sh reply [--json] [--] <id> <text>... (or: reply [--json] <id> -)
+$ fm-inbox.sh reply 1798690147-k7hvof --bogus
+fm-inbox: unknown option for reply: --bogus
+replies on disk:
+(eval):5: no matches found: /tmp/fm-lab.w9nefe/in-target/state/inbox*/repl*
+$ fm-inbox.sh receipts --all-replies
+{"schema":"fm-inbox-receipts.v1","home":"fm-lab.w9nefe/in-target","generated":"2026-12-31T04:09:08Z","pending":[{"id":"1798690147-k7hvof","at":"2026-12-31T04:09:07Z","source":"text","request_id":null,"body":"question from the captain","acknowledged":false,"announced":true,"reply":null}],"handled":[],"replies":[],"reply_cursor":"","omitted":[]}
+
+$ fm-inbox.sh reply -- 1798690147-k7hvof --dash-leading answer
+replied 1798690147-k7hvof
+$ fm-inbox.sh receipts --all-replies
+{"schema":"fm-inbox-receipts.v1","home":"fm-lab.w9nefe/in-target","generated":"2026-12-31T04:09:08Z","pending":[{"id":"1798690147-k7hvof","at":"2026-12-31T04:09:07Z","source":"text","request_id":null,"body":"question from the captain","acknowledged":false,"announced":true,"reply":{"id":"1798690147-k7hvof","at":"2026-12-31T04:09:08Z","body":"--dash-leading answer","cursor":"000000000001"}}],"handled":[],"replies":[{"id":"1798690147-k7hvof","at":"2026-12-31T04:

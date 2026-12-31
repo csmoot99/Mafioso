@@ -1,0 +1,70 @@
+CLIP=: Firstmate instruction waiting: list "$FM_TASK_INBOX"/*.msg in your 'demo.inbox' steering inbox, read and
+--- composer holds a clipped doorbell (never submitted)
+✻ Baked for 8s · done 10:57 PM
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 9% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+--- BASE f7a950a1: fm-send
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.qfKbfJ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at /tmp/fm-lab.qfKbfJ/state/demo.inbox/002.msg and the watcher will re-ring
+✻ Baked for 8s · done 10:57 PM
+
+─────────────────────────────────────────────────────
+❯ : Firstmate instruction waiting: list
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 9% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+clipped.txt exists: no
+002.msg
+handled
+--- TARGET 1038367: fm-send
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.qfKbfJ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and
+
+  Read 2 files, listed 2 directories, ran 2 shell
+❯ : Firstmate instruction waiting: list "$FM_TASK_I…
+  commands
+
+
+● The inbox had two new messages, 002.msg and
+  003.msg, and both are handled. I ran them in
+  numeric order:
+
+  - 002: Ran echo CLIPPED-OK > clipped.txt in
+    /tmp/fm-lab.qfKbfJ/worker. The file contains
+    CLIPPED-OK.
+  - 003: Ran echo SECOND-OK > second.txt in the same
+    directory. The file contains SECOND-OK.
+
+  Both messages are now in
+  /tmp/fm-lab.qfKbfJ/state/demo.inbox/handled/
+  (alongside 001.msg from the earlier round), and no
+  .msg files are left in the inbox.
+
+✻ Cooked for 6s · done 10:58 PM
+
+─────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 10% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+--- state
+/tmp/fm-lab.qfKbfJ/state/demo.inbox:
+handled
+
+/tmp/fm-lab.qfKbfJ/state/demo.inbox/handled:
+001.msg
+002.msg
+003.msg
+CLIPPED-OK
+SECOND-OK

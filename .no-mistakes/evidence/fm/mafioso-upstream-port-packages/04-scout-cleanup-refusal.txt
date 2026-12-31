@@ -1,0 +1,68 @@
+### target 1038367: two open decisions, no inventory
+$ fm-teardown.sh sc1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.qfKbfJ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-captain-hold: origin sc1 has no completed captain-call inventory
+REFUSED: scout task sc1 has not passed the captain-call completion gate.
+Open captain decisions block it (2):
+  db-engine: Should the report recommend SQLite or Postgres?
+  rollout: Ship to all users at once, or in two waves?
+Answer one with the captain's words: bin/fm-send.sh sc1 --resolve-key <key> "<captain's answer>"
+Or hold each for the captain and record the inventory:
+  bin/fm-captain-hold.sh hold <call-id> --title "<title>" --reason "<question>" --origin sc1
+  bin/fm-captain-hold.sh complete sc1 <call-id>...
+No captain-call inventory is recorded for sc1 yet.
+rc=1
+
+### same state on base f7a950a1
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.qfKbfJ
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-captain-hold: origin sc1 has no completed captain-call inventory
+REFUSED: scout task sc1 has not passed the captain-call completion gate.
+Inventory its report and any visual review through bin/fm-captain-hold.sh before teardown.
+rc=1
+/tmp/fm-lab.qfKbfJ/state/sc1.meta
+/tmp/fm-lab.qfKbfJ/wt-sc1
+### seven open decisions: first five listed, then a count
+$ fm-teardown.sh sc1
+fm-captain-hold: origin sc1 has no completed captain-call inventory
+REFUSED: scout task sc1 has not passed the captain-call completion gate.
+Open captain decisions block it (7):
+  db-engine: Should the report recommend SQLite or Postgres?
+  rollout: Ship to all users at once, or in two waves?
+  extra3: extra question 3?
+  extra4: extra question 4?
+  extra5: extra question 5?
+  ... and 2 more in state/sc1.status
+Answer one with the captain's words: bin/fm-send.sh sc1 --resolve-key <key> "<captain's answer>"
+Or hold each for the captain and record the inventory:
+  bin/fm-captain-hold.sh hold <call-id> --title "<title>" --reason "<question>" --origin sc1
+  bin/fm-captain-hold.sh complete sc1 <call-id>...
+No captain-call inventory is recorded for sc1 yet.
+rc=1
+
+### follow the printed remedy
+$ fm-captain-hold.sh hold db-call --title DB\ engine --reason SQLite\ or\ Postgres\? --origin sc1 
+db-call
+rc=0
+$ fm-captain-hold.sh hold rollout-call --title Rollout --reason One\ wave\ or\ two\? --origin sc1 
+rollout-call
+rc=0
+$ fm-captain-hold.sh complete sc1 db-call rollout-call 
+complete: sc1 captain-call inventory reviewed (db-call,rollout-call)
+rc=0
+$ fm-teardown.sh sc1 
+error: task sc1's record has no spawn_gen that identifies one exact incarnation (task record /tmp/fm-lab.qfKbfJ/state/sc1.meta has 0 spawn generation fields; exactly one is required); refusing automatic teardown - relaunch the task to publish an unambiguous incarnation, then retry teardown, or pass --legacy-record once its recorded endpoint is confirmed dead or agent-less
+rc=1
+/tmp/fm-lab.qfKbfJ/state/sc1.meta
+### after completing the inventory (fixture given the spawn_gen a real spawn records)
+$ fm-teardown.sh sc1
+teardown: reaping leaked worktree process(es) for sc1: 3669221
+teardown: force-killing leaked worktree process(es) for sc1: 3669221
+A new version of treehouse is available: v2.3.0 → v3.1.8
+Run "treehouse update" to update
+
+worktree /tmp/fm-lab.qfKbfJ/wt-sc1 is not managed by treehouse
+error: treehouse return failed for worktree /tmp/fm-lab.qfKbfJ/wt-sc1; teardown aborted
+rc=1
+/tmp/fm-lab.qfKbfJ/state/sc1.meta

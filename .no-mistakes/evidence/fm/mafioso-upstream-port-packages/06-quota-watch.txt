@@ -1,0 +1,44 @@
+=== base: poll --provider claude --threshold 100 (real quota-axi, healthy)
+quota: quota-claude
+status: low
+detail: {"provider":"claude", ...quota figures redacted...}
+condition_polls: 1
+
+rc=
+quota-axi --version
+quota-axi --json
+  -> exit 0
+=== target: poll --provider claude --threshold 100 (real quota-axi, healthy)
+quota: quota-claude
+status: low
+detail: {"provider":"claude", ...quota figures redacted...}
+condition_polls: 1
+
+rc=
+quota-axi --version
+quota-axi --json --provider claude
+  -> exit 0
+=== how the real CLI reports a provider it cannot read
+exit=1
+{"schema":5,"providers":[{"provider":"claude","state":{"status":"auth_required","stale":false,"error":"credentials_missing"},"available":null,"notSetUp":true,"error":null}]}
+
+### outage (real CLI, empty profile) for ~20s, then healthy; watch: --provider claude --threshold 100 --interval 2
+=== base: ended after 22s rc=0
+quota: quota-claude
+status: low
+detail: {"provider":"claude", ...quota figures redacted...}
+condition_polls: 8
+reads exit 1: 0, exit 0: 8
+=== target: ended after 23s rc=0
+quota: quota-claude
+status: low
+detail: {"provider":"claude", ...quota figures redacted...}
+condition_polls: 11
+reads exit 1: 10, exit 0: 1
+
+=== c1d226e (commit before the fix), same outage: ended after 4s
+quota: quota-claude
+status: error
+detail: 3 consecutive read failures; last quota-axi read failed
+condition_polls: 3
+reads exit 1: 3

@@ -1,0 +1,54 @@
+$ fm-send.sh demo "Run: echo ORDINARY-OK > ordinary.txt in your current directory."
+fm-gate-refuse: gate agent lifecycle permitted only against lab home /tmp/fm-lab.qfKbfJ
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery; inspect the hook registration and startup status before ending the turn.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+rc=0
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   /tmp/fm-lab.qfKbfJ/worker
+
+⚠ Code Mode (experimental) is on
+
+  ✉ You've got mail · a letter from the Claude Code
+  team ·
+  /letter to open
+
+❯ : Firstmate instruction waiting: list
+❯ : Firstmate instruction waiting: list "$FM_TASK_I…
+  "$FM_TASK_INBOX"/*.msg in your 'demo.inbox'
+  steering inbox, read and act on each in numeric
+  order, then mv each into its handled/.
+
+  Read 1 file, listed 2 directories, ran 2 shell
+  commands · 2 failed
+
+● The inbox had one message, 001.msg, and it's
+  handled.
+
+  - Action: Ran echo ORDINARY-OK > ordinary.txt in
+    the current directory, /tmp/fm-lab.qfKbfJ/worker.
+    The file now contains ORDINARY-OK.
+  - Archive: Moved 001.msg into
+    /tmp/fm-lab.qfKbfJ/state/demo.inbox/handled/. No
+    .msg files remain in the inbox.
+
+✻ Baked for 8s · done 10:57 PM
+
+─────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────
+  Haiku 5.5 | ctx: 9% used
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+--- state
+/tmp/fm-lab.qfKbfJ/state/demo.inbox:
+handled
+
+/tmp/fm-lab.qfKbfJ/state/demo.inbox/handled:
+001.msg
+ORDINARY-OK
